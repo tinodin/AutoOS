@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using AutoOS.Core.Data.Spoofs;
 using AutoOS.Core.Data.Models.CPU;
 using Microsoft.Win32;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.System.SystemInformation;
 
 namespace AutoOS.Core.Helpers.CPU;
 
@@ -121,46 +123,16 @@ public static partial class CpuHelper
 		return $"AMD Family {family:X2}H Model {model:X2}H";
 	}
 
-	[StructLayout(LayoutKind.Sequential, Pack = 1)]
-	private struct SYSTEM_CPU_SET_INFORMATION
+	public static unsafe CpuTopology GetTopology()
 	{
-		public uint Size;
-		public uint Type;
-		public SYSTEM_CPU_SET_INFORMATION_ANONYMOUS Anonymous;
-	}
+		var info = new CpuTopology();
 
-	[StructLayout(LayoutKind.Explicit)]
-	private struct SYSTEM_CPU_SET_INFORMATION_ANONYMOUS
-	{
-		[FieldOffset(0)]
-		public SYSTEM_CPU_SET_INFORMATION_CPU_SET CpuSet;
-	}
-
-	[StructLayout(LayoutKind.Sequential, Pack = 1)]
-	private struct SYSTEM_CPU_SET_INFORMATION_CPU_SET
-	{
-		public uint Id;
-		public ushort Group;
-		public byte LogicalProcessorIndex;
-		public byte CoreIndex;
-		public byte LastLevelCacheIndex;
-		public byte NumaNodeIndex;
-		public byte EfficiencyClass;
-		public byte AllFlags;
-		public byte SchedulingClass;
-		public byte Reserved;
-		public ulong AllocationTag;
-	}
-
-	public unsafe static CpuSetsInfo GetCpuSets()
-	{
-		var info = new CpuSetsInfo();
-
-		List<CpuSet>? fakeCpuSets = CpuSetInformationFake.FakeCpuSets;
+		List<CpuSet>? fakeCpuSets = CpuSetSpoofs.SpoofedCpuSets;
 		if (fakeCpuSets is { Count: > 0 })
 		{
 			info.CpuSets = [.. fakeCpuSets.OrderBy(c => c.EfficiencyClass).ThenBy(c => c.CoreIndex).ThenBy(c => c.LogicalProcessorIndex)];
 			ProcessCpuSets(info.CpuSets, info);
+			(info.PCores, info.ECores) = GroupCpuSetsByEfficiencyClass(info);
 			return info;
 		}
 
@@ -176,7 +148,7 @@ public static partial class CpuHelper
 		{
 			uint returnedLength = 0;
 			if (PInvoke.GetSystemCpuSetInformation(
-				(Windows.Win32.System.SystemInformation.SYSTEM_CPU_SET_INFORMATION*)buffer,
+				(SYSTEM_CPU_SET_INFORMATION*)buffer,
 				bufferSize,
 				&returnedLength,
 				HANDLE.Null,
@@ -188,7 +160,7 @@ public static partial class CpuHelper
 					SYSTEM_CPU_SET_INFORMATION cpuSetInfo = Marshal.PtrToStructure<SYSTEM_CPU_SET_INFORMATION>(IntPtr.Add(buffer, offset));
 					if (cpuSetInfo.Size == 0) break;
 
-					SYSTEM_CPU_SET_INFORMATION_CPU_SET cpuSet = cpuSetInfo.Anonymous.CpuSet;
+					SYSTEM_CPU_SET_INFORMATION._Anonymous_e__Union._CpuSet_e__Struct cpuSet = cpuSetInfo.Anonymous.CpuSet;
 					cpuSets.Add(new CpuSet
 					{
 						Id = cpuSet.Id,
@@ -205,6 +177,7 @@ public static partial class CpuHelper
 
 			info.CpuSets = [.. cpuSets.OrderBy(c => c.EfficiencyClass).ThenBy(c => c.CoreIndex).ThenBy(c => c.LogicalProcessorIndex)];
 			ProcessCpuSets(info.CpuSets, info);
+			(info.PCores, info.ECores) = GroupCpuSetsByEfficiencyClass(info);
 		}
 		finally
 		{
@@ -214,7 +187,7 @@ public static partial class CpuHelper
 		return info;
 	}
 
-	private static void ProcessCpuSets(List<CpuSet> cpuSets, CpuSetsInfo info)
+	private static void ProcessCpuSets(List<CpuSet> cpuSets, CpuTopology info)
 	{
 		if (cpuSets.Count == 0) return;
 
@@ -244,7 +217,7 @@ public static partial class CpuHelper
 		}
 	}
 
-	public static (List<CpuCore> PCores, List<CpuCore> ECores) GroupCpuSetsByEfficiencyClass(CpuSetsInfo cpuSetsInfo)
+	public static (List<CpuCore> PCores, List<CpuCore> ECores) GroupCpuSetsByEfficiencyClass(CpuTopology cpuSetsInfo)
 	{
 		var pCores = new List<CpuCore>();
 		var eCores = new List<CpuCore>();
@@ -277,59 +250,6 @@ public static partial class CpuHelper
 		return (pCores, eCores);
 	}
 
-	public static List<CpuCoreGroup> GroupCpuSetsSequentially(CpuSetsInfo cpuSetsInfo)
-	{
-		var groups = new List<CpuCoreGroup>();
-		var cpuSets = cpuSetsInfo.CpuSets.OrderBy(c => c.LogicalProcessorIndex).ToList();
-		if (cpuSets.Count == 0) return groups;
-
-		var currentSets = new List<CpuSet> { cpuSets[0] };
-		int groupIndex = 0;
-		int coreOffset = 0;
-
-		for (int i = 1; i < cpuSets.Count; i++)
-		{
-			CpuSet previous = cpuSets[i - 1];
-			CpuSet current = cpuSets[i];
-
-			if (previous.EfficiencyClass != current.EfficiencyClass || previous.LastLevelCacheIndex != current.LastLevelCacheIndex || previous.NumaNodeIndex != current.NumaNodeIndex)
-			{
-				CpuCoreGroup group = CreateGroup(currentSets, previous, cpuSetsInfo, groupIndex++, coreOffset);
-				groups.Add(group);
-				coreOffset += group.Cores.Count;
-				currentSets = [];
-			}
-			currentSets.Add(current);
-		}
-
-		if (currentSets.Count > 0)
-		{
-			groups.Add(CreateGroup(currentSets, currentSets[0], cpuSetsInfo, groupIndex, coreOffset));
-		}
-
-		return groups;
-	}
-
-	private static CpuCoreGroup CreateGroup(List<CpuSet> cpuSets, CpuSet sample, CpuSetsInfo info, int groupIndex, int coreOffset)
-	{
-		string name = "P-Cores";
-
-		if (info.EfficiencyClass)
-		{
-			name = (sample.EfficiencyClass == 0) ? "E-Cores" : "P-Cores";
-		}
-		else if (info.LastLevelCache || info.NumaNode)
-		{
-			name = $"CCD {groupIndex}";
-		}
-
-		return new CpuCoreGroup
-		{
-			Name = name,
-			Cores = GroupCpuSetsByCore(cpuSets, coreOffset)
-		};
-	}
-
 	public static List<CpuCore> GroupCpuSetsByCore(List<CpuSet> cpuSets, int offset = 0)
 	{
 		var cores = new Dictionary<byte, CpuCore>();
@@ -356,349 +276,5 @@ public static partial class CpuHelper
 		}
 
 		return [.. cores.Values];
-	}
-
-	public static class CpuSetInformationFake
-	{
-		private static List<CpuSet>? _fakeCpuSets;
-
-		public static List<CpuSet>? FakeCpuSets
-		{
-			get => _fakeCpuSets;
-			set => _fakeCpuSets = value;
-		}
-
-		// 12 cores, 24 threads
-		public static void Fake5900x()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 24;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i % 2 != 0)
-				{
-					cpuSet.CoreIndex = lastCoreIndex;
-				}
-				else
-				{
-					cpuSet.CoreIndex = (byte)(i / 2);
-					lastCoreIndex = cpuSet.CoreIndex;
-				}
-
-				if (i > 11)
-				{
-					cpuSet.LastLevelCacheIndex = 12;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 24 cores (8 P-cores + 16 E-cores), 32 threads
-		public static void Fake13900()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 32;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i < 16 && i % 2 != 0)
-				{
-					cpuSet.CoreIndex = lastCoreIndex;
-				}
-				else
-				{
-					cpuSet.CoreIndex = (byte)(i < 16 ? i / 2 : i - 8);
-					lastCoreIndex = cpuSet.CoreIndex;
-				}
-
-				if (i < 16)
-				{
-					cpuSet.EfficiencyClass = 1;
-				}
-				else
-				{
-					cpuSet.EfficiencyClass = 0;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 24 cores (8 P-cores + 16 E-cores), 24 threads
-		public static void Fake13900WithoutHT()
-		{
-			var cpuSets = new List<CpuSet>();
-			int count = 24;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i,
-					CoreIndex = (byte)i
-				};
-
-				if (i < 8)
-				{
-					cpuSet.EfficiencyClass = 1;
-				}
-				else
-				{
-					cpuSet.EfficiencyClass = 0;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 8 cores, 8 threads
-		public static void Fake8Threads()
-		{
-			var cpuSets = new List<CpuSet>();
-			int count = 8;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i,
-					CoreIndex = (byte)i
-				};
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 12 cores
-		public static void FakeNumaCCD12Core()
-		{
-			var cpuSets = new List<CpuSet>();
-			int count = 12;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i,
-					CoreIndex = (byte)i
-				};
-
-				if (i > 5)
-				{
-					cpuSet.LastLevelCacheIndex = 6;
-					cpuSet.NumaNodeIndex = 6;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 12 cores with hyperthreading, 2 CCDs
-		public static void Fake2CCD12CoreHT()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 24;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i % 2 != 0)
-				{
-					cpuSet.CoreIndex = lastCoreIndex;
-				}
-				else
-				{
-					cpuSet.CoreIndex = (byte)(i / 2);
-					lastCoreIndex = cpuSet.CoreIndex;
-				}
-
-				if (i > 11)
-				{
-					cpuSet.LastLevelCacheIndex = 12;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 14 cores (6 P-cores + 8 E-cores), 20 threads
-		public static void Fake13600KF()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 20;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i < 12 && i % 2 != 0)
-				{
-					cpuSet.CoreIndex = lastCoreIndex;
-				}
-				else
-				{
-					if (i < 12)
-					{
-						cpuSet.CoreIndex = (byte)(i / 2);
-					}
-					else
-					{
-						cpuSet.CoreIndex = (byte)(6 + (i - 12));
-					}
-					lastCoreIndex = cpuSet.CoreIndex;
-				}
-
-				if (i < 12)
-				{
-					cpuSet.EfficiencyClass = 1;
-				}
-				else
-				{
-					cpuSet.EfficiencyClass = 0;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 10 cores (6 P-cores + 4 E-cores), 10 threads
-		public static void Fake225F()
-		{
-			var cpuSets = new List<CpuSet>();
-			int count = 10;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i,
-					CoreIndex = (byte)i
-				};
-
-				if (i >= 2 && i <= 5)
-				{
-					cpuSet.EfficiencyClass = 0;
-				}
-				else
-				{
-					cpuSet.EfficiencyClass = 1;
-				}
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// 16 cores (8 cores per CCD), 32 threads
-		public static void Fake9950X3D()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 32;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i % 2 != 0)
-				{
-					cpuSet.CoreIndex = lastCoreIndex;
-				}
-				else
-				{
-					cpuSet.CoreIndex = (byte)(i / 2);
-					lastCoreIndex = cpuSet.CoreIndex;
-				}
-
-				cpuSet.LastLevelCacheIndex = (byte)(i < 16 ? 1 : 16);
-
-				cpuSets.Add(cpuSet);
-			}
-
-			_fakeCpuSets = cpuSets;
-		}
-
-		// Intel i5 11400H (6 cores, 12 threads)
-		public static void Fake11400()
-		{
-			var cpuSets = new List<CpuSet>();
-			byte lastCoreIndex = 0;
-			int count = 12;
-			uint index = 0x100;
-
-			for (int i = 0; i < count; i++)
-			{
-				var cpuSet = new CpuSet
-				{
-					Id = index + (uint)i,
-					LogicalProcessorIndex = (byte)i
-				};
-
-				if (i % 2 != 0) cpuSet.CoreIndex = lastCoreIndex;
-				else { cpuSet.CoreIndex = (byte)i; lastCoreIndex = (byte)i; }
-
-				cpuSets.Add(cpuSet);
-			}
-			_fakeCpuSets = cpuSets;
-		}
 	}
 }
