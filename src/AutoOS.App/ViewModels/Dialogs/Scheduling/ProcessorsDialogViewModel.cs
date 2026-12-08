@@ -12,6 +12,7 @@ namespace AutoOS.App.ViewModels.Dialogs.Scheduling;
 public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 {
 	private readonly int? _maxRssQueues;
+	private readonly int? _maxMsiLimit;
 
 	[ObservableProperty]
 	public partial ObservableCollection<CpuCoreGroup> CpuGroups { get; set; } = [];
@@ -37,6 +38,9 @@ public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 		if (device.Category == DeviceCategory.NetworkAdapter && NetworkHelper.GetAdapter(device) is { DriverType: DriverType.NDIS, Type: AdapterType.Ethernet })
 			_maxRssQueues = NetworkHelper.GetMaxRssQueueCount(device).Max();
 
+		if (schedulingItems.FirstOrDefault(item => item.Device == device)?.Capabilities.MaxMsiLimit is > 0 and uint maxMsiLimit)
+			_maxMsiLimit = (int)maxMsiLimit;
+
 		if (cpuTopology.PCores.Count > 4)
 		{
 			foreach (CpuCoreItem core in CpuGroups.SelectMany(group => group.Cores))
@@ -61,23 +65,24 @@ public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 				thread.AssignedDevices = devices;
 
 			thread.Device = device;
+			thread.IgnoreCategoryContention = cpuTopology.PCores.Count <= 2;
 			thread.IsSelected = (AssignmentSetOverride & thread.BitMask) != 0;
 			thread.PropertyChanged += (_, args) =>
 			{
 				if (args.PropertyName == nameof(CpuThreadItem.IsSelected))
 				{
 					AssignmentSetOverride = thread.IsSelected ? AssignmentSetOverride | thread.BitMask : AssignmentSetOverride & ~thread.BitMask;
-					RefreshRssState();
+					RefreshSelectionState();
 				}
 			};
 		}
 
-		RefreshRssState();
+		RefreshSelectionState();
 	}
 
-	private void RefreshRssState()
+	private void RefreshSelectionState()
 	{
-		if (_maxRssQueues is not { } maxRssQueues)
+		if (_maxRssQueues == null && _maxMsiLimit == null)
 			return;
 
 		List<CoreSelection> entries = [.. CpuGroups.SelectMany(group => group.Cores)
@@ -89,20 +94,24 @@ public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 			.OrderBy(entry => entry.MinProcessor)];
 
 		List<CoreSelection> selected = [.. entries.Where(entry => entry.Core.Threads.Any(thread => thread.IsSelected))];
-		bool capReached = selected.Count >= maxRssQueues;
+		int maxCores = Math.Min(_maxRssQueues ?? int.MaxValue, _maxMsiLimit ?? int.MaxValue);
+		bool capReached = selected.Count >= maxCores;
+		bool isRss = _maxRssQueues != null;
 
 		foreach (CoreSelection entry in entries)
 		{
 			bool coreSelected = entry.Core.Threads.Any(thread => thread.IsSelected);
-			bool adjacent = selected.Count == 0 || selected.Any(other => other.MaxProcessor + 1 == entry.MinProcessor || entry.MaxProcessor + 1 == other.MinProcessor);
+			bool adjacent = !isRss || selected.Count == 0 || selected.Any(other => other.MaxProcessor + 1 == entry.MinProcessor || entry.MaxProcessor + 1 == other.MinProcessor);
 
 			foreach (CpuThreadItem thread in entry.Core.Threads)
 			{
-				thread.IsEnabled = (ReferenceEquals(thread, entry.FirstThread) || thread.IsSelected) && (coreSelected || (!capReached && adjacent));
+				bool threadAllowed = !isRss || ReferenceEquals(thread, entry.FirstThread) || thread.IsSelected;
+				thread.IsEnabled = threadAllowed && (coreSelected || (!capReached && adjacent));
 			}
 		}
 
-		IsPrimaryButtonEnabled = selected.Zip(selected.Skip(1)).All(pair => pair.First.MaxProcessor + 1 == pair.Second.MinProcessor);
+		if (isRss)
+			IsPrimaryButtonEnabled = selected.Zip(selected.Skip(1)).All(pair => pair.First.MaxProcessor + 1 == pair.Second.MinProcessor);
 	}
 
 	private static List<CpuCoreGroup> GroupCpuSetsSequentially(CpuTopology cpuSetsInfo)

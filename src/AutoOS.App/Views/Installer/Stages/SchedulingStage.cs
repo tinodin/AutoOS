@@ -9,14 +9,12 @@ public static class SchedulingStage
 	public static IntPtr WindowHandle { get; private set; }
 	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> GetActions()
 	{
-		int PCores = PreparingStage.PCores;
-
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
 			// optimize affinities
-			("Optimizing Affinities", async () => await Task.Delay(1000), () => PCores >= 4),
-			("Optimizing Affinities", async () => await Task.Run(SchedulingHelper.Optimize), () => PCores >= 4),
-			("Optimizing Affinities", async () => await Task.Delay(2000), () => PCores >= 4),
+			("Optimizing Affinities", async () => await Task.Delay(1000), null),
+			("Optimizing Affinities", async () => await Task.Run(SchedulingHelper.Optimize), null),
+			("Optimizing Affinities", async () => await Task.Delay(2000), null),
 
 			// disable interrupt steering
 			("Disabling interrupt steering", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\kernel", "InterruptSteeringFlags", 1, RegistryValueKind.DWord), null),

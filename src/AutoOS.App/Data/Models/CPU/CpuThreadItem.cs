@@ -18,10 +18,14 @@ public sealed partial class CpuThreadItem(CpuThread thread) : ObservableObject
 	public bool HasCppcWarning => CppcRating?.Rank == 1;
 	public bool HasCore0Warning { get; internal set; }
 	public bool HasSiblingSelection => CoreThreads?.Any(sibling => !ReferenceEquals(sibling, this) && sibling.IsSelected) == true;
+	public bool IgnoreCategoryContention { get; internal set; }
 	public bool HasCategoryContention
 	{
 		get
 		{
+			if (IgnoreCategoryContention)
+				return false;
+
 			HashSet<DeviceCategory> categories = [];
 			foreach (Device device in EffectiveDevices)
 				categories.Add(device.Category);

@@ -274,6 +274,12 @@ public sealed partial class NetworkPageViewModel(IDialogService dialogService) :
 			IsLoaded = true;
 		}
 
+		foreach (AdapterItem item in applied)
+		{
+			if (await Task.Run(() => DevicesHelper.Restart(item.Device)))
+				RefreshDeviceState(item);
+		}
+
 		int failedChanges = totalChanges - succeededChanges;
 		StatusCenterHelper.RemoveItem(card);
 		if (failedChanges == 0)
@@ -284,16 +290,6 @@ public sealed partial class NetworkPageViewModel(IDialogService dialogService) :
 		{
 			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Success, changesText, succeededChanges);
 			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Failed, changesText, failedChanges);
-		}
-
-		foreach (AdapterItem item in applied)
-		{
-			StatusCenterItem restartCard = StatusCenterHelper.AddCard_DeviceRestart(ReturnResult.InProgress, item.Device);
-			bool restarted = await Task.Run(() => DevicesHelper.Restart(item.Device));
-			StatusCenterHelper.RemoveItem(restartCard);
-			StatusCenterHelper.AddCard_DeviceRestart(restarted ? ReturnResult.Success : ReturnResult.Failed, item.Device);
-			if (restarted)
-				RefreshDeviceState(item);
 		}
 		_undoStates.Clear();
 		_redoStates.Clear();

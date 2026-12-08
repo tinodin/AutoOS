@@ -1,6 +1,7 @@
 using AutoOS.Core.Data.Enums.Scheduling;
 using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.Scheduling;
+using AutoOS.Core.Helpers.Scheduling;
 
 namespace AutoOS.App.Data.Models.Scheduling;
 
@@ -43,6 +44,7 @@ public sealed partial class DeviceSchedulingItem(Device device) : ObservableObje
 	[NotifyPropertyChangedFor(nameof(ModifiedFieldCount))]
 	[NotifyPropertyChangedFor(nameof(CanEditAssignmentSetOverride))]
 	[NotifyPropertyChangedFor(nameof(DisplayInterruptPolicy))]
+	[NotifyPropertyChangedFor(nameof(DisplayProcessors))]
 	[NotifyPropertyChangedFor(nameof(HasMsiLimitWarning))]
 	public partial InterruptPolicy InterruptPolicy { get; set; }
 
@@ -83,7 +85,7 @@ public sealed partial class DeviceSchedulingItem(Device device) : ObservableObje
 
 	public bool CanEditAssignmentSetOverride => InterruptPolicy == InterruptPolicy.SpecifiedProcessors;
 
-	public int AssignmentSetOverrideCount => System.Numerics.BitOperations.PopCount(AssignmentSetOverride);
+	public int AssignmentSetOverrideCount => SchedulingHelper.GetAssignedCoreCount(AssignmentSetOverride);
 
 	public bool HasDeviceError => !string.IsNullOrEmpty(ProblemStatus);
 
@@ -111,7 +113,7 @@ public sealed partial class DeviceSchedulingItem(Device device) : ObservableObje
 
 	public string DisplayInterruptRequests => string.Join(", ", InterruptRequests);
 
-	public string DisplayProcessors => SchedulingSettings.FormatAssignmentSetOverride(AssignmentSetOverride);
+	public string DisplayProcessors => InterruptPolicy == InterruptPolicy.SpecifiedProcessors ? SchedulingSettings.FormatAssignmentSetOverride(AssignmentSetOverride) : string.Empty;
 
 	public void ApplyState(DeviceScheduling scheduling)
 	{

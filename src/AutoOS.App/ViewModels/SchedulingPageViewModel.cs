@@ -227,6 +227,17 @@ public sealed partial class SchedulingPageViewModel(IDialogService dialogService
 			IsLoaded = true;
 		}
 
+		foreach ((Device device, Settings staged) in applied)
+		{
+			if (await Task.Run(() => DevicesHelper.Restart(device)))
+			{
+				RefreshDeviceState(device);
+				RefreshInterruptRequests(device);
+			}
+
+			_items[device].MarkApplied(staged);
+		}
+
 		int failedChanges = totalChanges - succeededChanges;
 		StatusCenterHelper.RemoveItem(card);
 		if (failedChanges == 0)
@@ -237,21 +248,6 @@ public sealed partial class SchedulingPageViewModel(IDialogService dialogService
 		{
 			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Success, changesText, succeededChanges);
 			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Failed, changesText, failedChanges);
-		}
-
-		foreach ((Device device, Settings staged) in applied)
-		{
-			StatusCenterItem restartCard = StatusCenterHelper.AddCard_DeviceRestart(ReturnResult.InProgress, device);
-			bool restarted = await Task.Run(() => DevicesHelper.Restart(device));
-			StatusCenterHelper.RemoveItem(restartCard);
-			StatusCenterHelper.AddCard_DeviceRestart(restarted ? ReturnResult.Success : ReturnResult.Failed, device);
-			if (restarted)
-			{
-				RefreshDeviceState(device);
-				RefreshInterruptRequests(device);
-			}
-
-			_items[device].MarkApplied(staged);
 		}
 		_undoStates.Clear();
 		_redoStates.Clear();
@@ -718,7 +714,7 @@ public sealed partial class SchedulingPageViewModel(IDialogService dialogService
 				warnings.Add("Avoid assigning devices to #1 CPPC cores!");
 			if (coreMasks.Any(c => c.Core.Threads.Count > 1 && (mask & c.Mask) == c.Mask))
 				warnings.Add("Avoid assigning both threads of the same core!");
-			if ((mask & contendedMask) != 0)
+			if (topology.PCores.Count > 2 && (mask & contendedMask) != 0)
 				warnings.Add("Avoid assigning multiple devices to the same core!");
 
 			item.ProcessorWarning = warnings.Count > 0 ? string.Join("\n\n", warnings) : null;

@@ -272,16 +272,28 @@ public static partial class SchedulingHelper
 		if (!masks.TryGetValue(device.Category, out ulong mask))
 			return null;
 
+		if (device.Category == DeviceCategory.Gpu && capabilities.MaxMsiLimit == 1 && System.Numerics.BitOperations.PopCount(mask) > 1)
+			mask &= 0UL - mask;
+
 		uint limit = settings.MsiLimit;
 		if (!(device.Category == DeviceCategory.NetworkAdapter && NetworkHelper.GetAdapter(device).DriverType == DriverType.NDIS))
 		{
-			limit = Math.Max(settings.MsiLimit, (uint)System.Numerics.BitOperations.PopCount(mask));
+			limit = Math.Max(settings.MsiLimit, (uint)GetAssignedCoreCount(mask));
 
 			if (capabilities.MaxMsiLimit > 0)
 				limit = Math.Min(limit, capabilities.MaxMsiLimit);
 		}
 
 		return new Settings(Msi.On, limit, InterruptPriority.Undefined, InterruptPolicy.SpecifiedProcessors, mask);
+	}
+
+	public static int GetAssignedCoreCount(ulong processorMask)
+	{
+		if (processorMask == 0)
+			return 0;
+
+		CpuTopology topology = CpuHelper.GetTopology();
+		return topology.PCores.Concat(topology.ECores).Count(core => core.Threads.Any(thread => (processorMask & thread.BitMask) != 0));
 	}
 
 	private static Dictionary<DeviceCategory, ulong> GetOptimizedMasks()
@@ -292,23 +304,46 @@ public static partial class SchedulingHelper
 
 		var masks = new Dictionary<DeviceCategory, ulong>();
 		List<CpuCore> pCores = [.. topology.PCores.Where(core => core.Threads.All(thread => thread.CppcRating?.Rank != 1))];
-		if (pCores.Count >= 4)
+		int cores = pCores.Count;
+
+		if (cores == 2)
 		{
-			int cores = pCores.Count;
+			ulong core0Mask = pCores[0].Threads.First().BitMask;
+			masks[DeviceCategory.AudioController] = core0Mask;
+			masks[DeviceCategory.Gpu] = pCores[1].Threads.First().BitMask;
+			masks[DeviceCategory.Xhci] = core0Mask;
+			masks[DeviceCategory.NetworkAdapter] = core0Mask;
+		}
+		else if (cores >= 4)
+		{
+			bool gpuSupportsTwoCores = DevicesHelper.GetDevices(DeviceCategory.Gpu)
+				.Any(gpu => GetCapabilities(gpu).MaxMsiLimit >= 2);
+
 			ulong nicMask, xhciMask, gpuMask, audioMask;
 
 			if (cores == 4)
 			{
 				audioMask = pCores[0].Threads.First().BitMask;
-				gpuMask = pCores[1].Threads.First().BitMask | pCores[2].Threads.First().BitMask;
-				xhciMask = pCores[3].Threads.First().BitMask;
-				nicMask = pCores[3].Threads.First().BitMask;
+				if (gpuSupportsTwoCores)
+				{
+					gpuMask = pCores[1].Threads.First().BitMask | pCores[2].Threads.First().BitMask;
+					xhciMask = pCores[3].Threads.First().BitMask;
+					nicMask = pCores[3].Threads.First().BitMask;
+				}
+				else
+				{
+					gpuMask = pCores[1].Threads.First().BitMask;
+					xhciMask = pCores[2].Threads.First().BitMask;
+					nicMask = pCores[3].Threads.First().BitMask;
+				}
 			}
 			else
 			{
 				nicMask = pCores[cores - 1].Threads.First().BitMask;
 				xhciMask = pCores[cores - 2].Threads.First().BitMask;
-				gpuMask = pCores[cores - 3].Threads.First().BitMask | pCores[cores - 4].Threads.First().BitMask;
+				gpuMask = gpuSupportsTwoCores
+					? pCores[cores - 3].Threads.First().BitMask | pCores[cores - 4].Threads.First().BitMask
+					: pCores[cores - 3].Threads.First().BitMask;
 				audioMask = pCores[cores - 5].Threads.First().BitMask;
 			}
 
