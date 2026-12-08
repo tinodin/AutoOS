@@ -697,6 +697,8 @@ public sealed partial class SchedulingPageViewModel(IDialogService dialogService
 				contendedMask |= 1UL << lp;
 		}
 
+		(bool warnCore0, bool warnCppc, bool warnContention) = SchedulingHelper.GetWarningRules(topology);
+
 		foreach (DeviceSchedulingItem item in _items.Values)
 		{
 			ulong mask = item.AssignmentSetOverride;
@@ -708,13 +710,13 @@ public sealed partial class SchedulingPageViewModel(IDialogService dialogService
 
 			List<string> warnings = [];
 
-			if (topology.PCores.Count > 4 && (mask & coreMasks.FirstOrDefault(c => (c.Mask & 1UL) != 0).Mask) != 0)
+			if (warnCore0 && (mask & coreMasks.FirstOrDefault(c => (c.Mask & 1UL) != 0).Mask) != 0)
 				warnings.Add("Avoid assigning Core 0!");
-			if ((mask & cppcMask) != 0)
+			if (warnCppc && (mask & cppcMask) != 0)
 				warnings.Add("Avoid assigning devices to #1 CPPC cores!");
 			if (coreMasks.Any(c => c.Core.Threads.Count > 1 && (mask & c.Mask) == c.Mask))
 				warnings.Add("Avoid assigning both threads of the same core!");
-			if (topology.PCores.Count > 2 && (mask & contendedMask) != 0)
+			if (warnContention && (mask & contendedMask) != 0)
 				warnings.Add("Avoid assigning multiple devices to the same core!");
 
 			item.ProcessorWarning = warnings.Count > 0 ? string.Join("\n\n", warnings) : null;

@@ -15,8 +15,9 @@ public sealed partial class CpuThreadItem(CpuThread thread) : ObservableObject
 	public IReadOnlyList<Device> AssignedDevices { get; internal set; } = [];
 	public Device? Device { get; internal set; }
 	internal IReadOnlyList<CpuThreadItem>? CoreThreads { get; set; }
-	public bool HasCppcWarning => CppcRating?.Rank == 1;
+	public bool HasCppcWarning => !IgnoreCppcWarning && CppcRating?.Rank == 1;
 	public bool HasCore0Warning { get; internal set; }
+	public bool IgnoreCppcWarning { get; internal set; }
 	public bool HasSiblingSelection => CoreThreads?.Any(sibling => !ReferenceEquals(sibling, this) && sibling.IsSelected) == true;
 	public bool IgnoreCategoryContention { get; internal set; }
 	public bool HasCategoryContention

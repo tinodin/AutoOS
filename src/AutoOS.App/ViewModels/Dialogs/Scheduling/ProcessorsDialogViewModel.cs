@@ -5,6 +5,7 @@ using AutoOS.Core.Data.Models.CPU;
 using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.Network;
 using AutoOS.Core.Helpers.CPU;
+using AutoOS.Core.Helpers.Scheduling;
 using NetworkHelper = AutoOS.Core.Helpers.Network.NetworkHelper;
 
 namespace AutoOS.App.ViewModels.Dialogs.Scheduling;
@@ -41,7 +42,9 @@ public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 		if (schedulingItems.FirstOrDefault(item => item.Device == device)?.Capabilities.MaxMsiLimit is > 0 and uint maxMsiLimit)
 			_maxMsiLimit = (int)maxMsiLimit;
 
-		if (cpuTopology.PCores.Count > 4)
+		(bool warnCore0, bool warnCppc, bool warnContention) = SchedulingHelper.GetWarningRules(cpuTopology);
+
+		if (warnCore0)
 		{
 			foreach (CpuCoreItem core in CpuGroups.SelectMany(group => group.Cores))
 			{
@@ -65,7 +68,8 @@ public sealed partial class ProcessorsDialogViewModel : BaseDialogViewModel
 				thread.AssignedDevices = devices;
 
 			thread.Device = device;
-			thread.IgnoreCategoryContention = cpuTopology.PCores.Count <= 2;
+			thread.IgnoreCppcWarning = !warnCppc;
+			thread.IgnoreCategoryContention = !warnContention;
 			thread.IsSelected = (AssignmentSetOverride & thread.BitMask) != 0;
 			thread.PropertyChanged += (_, args) =>
 			{

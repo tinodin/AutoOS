@@ -73,24 +73,6 @@ public sealed partial class SecurityPage : Page
 
 		WindowsDefender.IsOn = isEnabled;
 
-		bool isRunning = false;
-		try
-		{
-			isRunning = new ServiceController("WinDefend").Status == ServiceControllerStatus.Running;
-		}
-		catch (InvalidOperationException)
-		{
-			WindowsDefender.IsOn = false;
-		}
-
-		if (WindowsDefender.IsOn && !isRunning || !WindowsDefender.IsOn && isRunning)
-		{
-			StatusCenterHelper.AddCard(
-				(WindowsDefender.IsOn ? "Windows Defender is enabled." : "Windows Defender is disabled.") + " Restart required.",
-				null,
-				ReturnResult.Success,
-				"\uEA18");
-		}
 		isInitializingWindowsDefenderState = false;
 	}
 
@@ -353,35 +335,12 @@ public sealed partial class SecurityPage : Page
 
 	private void GetDEPState()
 	{
-		// get active state
-		int policy = (int)PInvoke.GetSystemDEPPolicy();
-
 		// get state
 		string output = Process.Start(new ProcessStartInfo("cmd.exe", "/c bcdedit /enum {current}") { CreateNoWindow = true, RedirectStandardOutput = true })?.StandardOutput.ReadToEnd() ?? string.Empty;
 
 		if (output.Contains("nx                      OptIn"))
 		{
-			if (policy == 0)
-			{
-				StatusCenterHelper.AddCard(
-					"Data Execution Prevention (DEP) is enabled. Restart required.",
-					null,
-					ReturnResult.Success,
-					"\uEA18");
-			}
-
 			DEP.IsOn = true;
-		}
-		else if (output.Contains("nx                      AlwaysOff"))
-		{
-			if (policy == 2)
-			{
-				StatusCenterHelper.AddCard(
-					"Data Execution Prevention (DEP) is disabled. Restart required.",
-					null,
-					ReturnResult.Success,
-					"\uEA18");
-			}
 		}
 
 		isInitializingDEPState = false;
