@@ -240,6 +240,7 @@ public static partial class PreparingStage
 	public static bool VirtualizationBasedSecurity;
 	public static bool SpectreMeltdownMitigations;
 	public static bool ProcessMitigations;
+	public static string PowerShellExecutionPolicy = string.Empty;
 
 	private static readonly ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
 
@@ -669,6 +670,7 @@ public static partial class PreparingStage
 			VirtualizationBasedSecurity = (localSettings.Values["VirtualizationBasedSecurity"]?.ToString() == "1");
 			SpectreMeltdownMitigations = (localSettings.Values["SpectreMeltdownMitigations"]?.ToString() == "1");
 			ProcessMitigations = (localSettings.Values["ProcessMitigations"]?.ToString() == "1");
+			PowerShellExecutionPolicy = localSettings.Values["PowerShellExecutionPolicy"]?.ToString() ?? string.Empty;
 
 			(DiscordAccount, DiscordKeybinds, EpicGamesGames, SteamGames, RiotClientAccount, RiotClientGames) = await CheckAccountsAndGames();
 

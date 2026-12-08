@@ -7,6 +7,7 @@
 	xmlns:dev="using:DevWinUI"
 	xmlns:local="using:AutoOS.App"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+	xmlns:uc="using:AutoOS.App.UserControls"
 	xmlns:views="using:AutoOS.App.Views"
 	mc:Ignorable="d">
 	<Grid>
@@ -54,6 +55,15 @@
 						</dev:SettingsCard>
 						<dev:SettingsCard Description="Process-level mitigations to enhance security." Header="Process Mitigations">
 							<ToggleSwitch x:Name="ProcessMitigations" Toggled="ProcessMitigations_Toggled" />
+						</dev:SettingsCard>
+						<dev:SettingsCard Description="Controls whether PowerShell scripts are allowed to run on this device." Header="PowerShell Execution Policy">
+							<uc:ComboBoxEx x:Name="PowerShellExecutionPolicy" SelectionChanged="PowerShellExecutionPolicy_SelectionChanged">
+								<ComboBoxItem Content="Restricted" Tag="Restricted" />
+								<ComboBoxItem Content="AllSigned" Tag="AllSigned" />
+								<ComboBoxItem Content="RemoteSigned" Tag="RemoteSigned" />
+								<ComboBoxItem Content="Unrestricted" Tag="Unrestricted" />
+								<ComboBoxItem Content="Bypass" Tag="Bypass" />
+							</uc:ComboBoxEx>
 						</dev:SettingsCard>
 					</dev:SettingsGroup.Items>
 				</dev:SettingsGroup>

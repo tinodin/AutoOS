@@ -15,6 +15,7 @@ public sealed partial class SecurityPage : Page
 	private bool isInitializingVBSState = true;
 	private bool isInitializingSpectreMeltdownState = true;
 	private bool isInitializingProcessMitigationsState = true;
+	private bool isInitializingPowerShellExecutionPolicyState = true;
 
 	private ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
 
@@ -28,6 +29,7 @@ public sealed partial class SecurityPage : Page
 		GetVBSState();
 		GetSpectreMeltdownState();
 		GetProcessMitigationsState();
+		GetPowerShellExecutionPolicyState();
 	}
 
 	protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -222,5 +224,30 @@ public sealed partial class SecurityPage : Page
 			return;
 
 		localSettings.Values["ProcessMitigations"] = ProcessMitigations.IsOn ? 1 : 0;
+	}
+
+	private void GetPowerShellExecutionPolicyState()
+	{
+		string policy = localSettings.Values["PowerShellExecutionPolicy"] as string ?? "Unrestricted";
+		localSettings.Values["PowerShellExecutionPolicy"] = policy;
+
+		foreach (object element in PowerShellExecutionPolicy.Items)
+		{
+			if (element is ComboBoxItem item && item.Tag as string == policy)
+			{
+				PowerShellExecutionPolicy.SelectedItem = item;
+				break;
+			}
+		}
+
+		isInitializingPowerShellExecutionPolicyState = false;
+	}
+
+	private void PowerShellExecutionPolicy_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (isInitializingPowerShellExecutionPolicyState)
+			return;
+
+		localSettings.Values["PowerShellExecutionPolicy"] = (PowerShellExecutionPolicy.SelectedItem as ComboBoxItem)?.Tag as string ?? "Unrestricted";
 	}
 }

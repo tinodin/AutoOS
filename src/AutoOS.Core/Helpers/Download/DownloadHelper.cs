@@ -31,7 +31,7 @@ public static partial class DownloadHelper
 
 	public static async Task DownloadGitHubReleaseAssetAsync(string repository, string path, Func<string, bool> assetNameMatcher, string? file = null, bool includePrerelease = false, IStatusReporter? reporter = null)
 	{
-		using var document = JsonDocument.Parse(await httpClient.GetStringAsync($"https://api.github.com/repos/{repository}/releases?per_page=100"));
+		using var document = JsonDocument.Parse(await GetStringAsync($"https://api.github.com/repos/{repository}/releases?per_page=100"));
 		JsonElement release = document.RootElement.EnumerateArray().FirstOrDefault(r =>
 			(includePrerelease || !r.GetProperty("prerelease").GetBoolean()) &&
 			r.GetProperty("assets").EnumerateArray().Any(a => assetNameMatcher(a.GetProperty("name").GetString() ?? string.Empty)));
@@ -97,7 +97,20 @@ public static partial class DownloadHelper
 		return null;
 	}
 
-	public static Task<string> GetStringAsync(string url) => httpClient.GetStringAsync(url);
+	public static async Task<string> GetStringAsync(string url)
+	{
+		for (int attempt = 1; ; attempt++)
+		{
+			try
+			{
+				return await httpClient.GetStringAsync(url);
+			}
+			catch (Exception ex) when (attempt < 3 && ex is HttpRequestException or IOException or TaskCanceledException)
+			{
+				await Task.Delay(TimeSpan.FromSeconds(2));
+			}
+		}
+	}
 
 	private static async Task<bool> VerifyHashAsync(string path, string sha256)
 	{
@@ -354,7 +367,7 @@ public static partial class DownloadHelper
 									long totalRead = 0;
 									DateTime clientLastLoggedTime = DateTime.MinValue;
 
-									while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+									while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
 									{
 										await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
 										totalRead += bytesRead;

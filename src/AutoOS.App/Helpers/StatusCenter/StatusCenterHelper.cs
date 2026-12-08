@@ -44,12 +44,12 @@ public static class StatusCenterHelper
 		return card;
 	}
 
-	public static StatusCenterItem AddCard_SettingToggle(ReturnResult returnStatus, string name, bool enable, string glyph)
+	public static StatusCenterItem AddCard_SettingToggle(ReturnResult returnStatus, string name, bool enable, string glyph, bool restartRequired = false)
 		=> AddCard(
 			returnStatus switch
 			{
 				ReturnResult.InProgress => enable ? $"Enabling {name}..." : $"Disabling {name}...",
-				ReturnResult.Success => enable ? $"Enabled {name}." : $"Disabled {name}.",
+				ReturnResult.Success => (enable ? $"Enabled {name}." : $"Disabled {name}.") + (restartRequired ? " Restart required." : string.Empty),
 				_ => enable ? $"Failed to enable {name}." : $"Failed to disable {name}.",
 			},
 			null,

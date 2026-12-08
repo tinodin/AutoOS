@@ -23,6 +23,7 @@ public static class SecurityStage
 		bool AMDCPU = PreparingStage.AMDCPU;
 		bool SpectreMeltdownMitigations = PreparingStage.SpectreMeltdownMitigations;
 		bool ProcessMitigations = PreparingStage.ProcessMitigations;
+		string PowerShellExecutionPolicy = string.IsNullOrEmpty(PreparingStage.PowerShellExecutionPolicy) ? "Unrestricted" : PreparingStage.PowerShellExecutionPolicy;
 
 		if (WindowsDefender == false)
 		{
@@ -127,8 +128,8 @@ public static class SecurityStage
 			// remove "securityhealthsystray" from startup
 			(@"Removing ""SecurityHealthSystray"" from startup", async () => RegistryHelper.DeleteValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "SecurityHealth"), null),
 
-			// set execution policy to unrestricted
-			("Setting execution policy to unrestricted", async () => await ProcessActions.RunPowerShell("Set-ExecutionPolicy Unrestricted -Force"), null),
+			// set execution policy
+			($@"Setting execution policy to ""{PowerShellExecutionPolicy}""", async () => await ProcessActions.RunPowerShell($"Set-ExecutionPolicy {PowerShellExecutionPolicy} -Force"), null),
 
 			// disable windows defender
 			("Disabling Windows Defender", async () => RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => ServicesHelper.StopService("wscsvc")), () => WindowsDefender == false),

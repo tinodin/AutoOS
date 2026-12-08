@@ -1,7 +1,7 @@
 using System.ServiceProcess;
+using AutoOS.App.Helpers.StatusCenter;
 using AutoOS.Core.Helpers.Registry;
 using AutoOS.Core.Helpers.Services;
-using AutoOS.Core.Helpers.Shutdown;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
@@ -25,6 +25,7 @@ public sealed partial class SecurityPage : Page
 	private bool isInitializingVBSState = true;
 	private bool isInitializingSpectreMeltdownState = true;
 	private bool isInitializingProcessMitigationsState = true;
+	private bool isInitializingPowerShellExecutionPolicyState = true;
 
 	public SecurityPage()
 	{
@@ -36,6 +37,7 @@ public sealed partial class SecurityPage : Page
 		GetVBSState();
 		GetSpectreMeltdownState();
 		GetProcessMitigationsState();
+		GetPowerShellExecutionPolicyState();
 	}
 
 	private void GetWindowsDefenderState()
@@ -83,25 +85,11 @@ public sealed partial class SecurityPage : Page
 
 		if (WindowsDefender.IsOn && !isRunning || !WindowsDefender.IsOn && isRunning)
 		{
-			// remove infobar
-			SecurityInfo.Children.Clear();
-
-			// add infobar
-			var infoBar = new InfoBar
-			{
-				Title = WindowsDefender.IsOn ? "Successfully enabled Windows Defender. A restart is required to apply the change." : "Successfully disabled Windows Defender. A restart is required to apply the change.",
-				IsClosable = false,
-				IsOpen = true,
-				Severity = InfoBarSeverity.Success,
-				Margin = new Thickness(0, 0, 0, 12)
-			};
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) => ShutdownHelper.Restart();
-			SecurityInfo.Children.Add(infoBar);
+			StatusCenterHelper.AddCard(
+				(WindowsDefender.IsOn ? "Windows Defender is enabled." : "Windows Defender is disabled.") + " Restart required.",
+				null,
+				ReturnResult.Success,
+				"\uEA18");
 		}
 		isInitializingWindowsDefenderState = false;
 	}
@@ -114,18 +102,7 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		WindowsDefender.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = WindowsDefender.IsOn ? "Enabling Windows Defender..." : "Disabling Windows Defender...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Windows Defender", WindowsDefender.IsOn, "\uEA18");
 
 		// toggle windows defender
 		if (WindowsDefender.IsOn)
@@ -318,48 +295,19 @@ public sealed partial class SecurityPage : Page
 			RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\wscsvc", "Start", 4, RegistryValueKind.DWord);
 		}
 
-		// delay
-		await Task.Delay(200);
-
-		// re-enable hittestvisible
-		WindowsDefender.IsHitTestVisible = true;
-
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = WindowsDefender.IsOn ? "Successfully enabled Windows Defender." : "Successfully disabled Windows Defender.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button
 		var serviceController = new ServiceController("WinDefend");
 		bool isRunning = serviceController.Status == ServiceControllerStatus.Running;
 
-		if (WindowsDefender.IsOn && !isRunning || !WindowsDefender.IsOn && isRunning)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) => ShutdownHelper.Restart();
-		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"Windows Defender",
+			WindowsDefender.IsOn,
+			"\uEA18",
+			WindowsDefender.IsOn && !isRunning || !WindowsDefender.IsOn && isRunning);
 
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
+		// re-enable hittestvisible
+		WindowsDefender.IsHitTestVisible = true;
 	}
 
 	private void GetUACState()
@@ -373,7 +321,7 @@ public sealed partial class SecurityPage : Page
 		isInitializingUACState = false;
 	}
 
-	private async void UAC_Toggled(object sender, RoutedEventArgs e)
+	private void UAC_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (isInitializingUACState)
 			return;
@@ -381,18 +329,7 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		UAC.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = UAC.IsOn ? "Enabling User Account Control (UAC)..." : "Disabling User Account Control (UAC)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "User Account Control (UAC)", UAC.IsOn, "\uEA18");
 
 		// toggle uac
 		using (RegistryKey? key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", true))
@@ -402,46 +339,16 @@ public sealed partial class SecurityPage : Page
 			key?.SetValue("ConsentPromptBehaviorAdmin", UAC.IsOn ? 5 : 0, RegistryValueKind.DWord);
 		}
 
-		// delay
-		await Task.Delay(500);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"User Account Control (UAC)",
+			UAC.IsOn,
+			"\uEA18",
+			UAC.IsOn != initialUACState);
 
 		// re-enable hittestvisible
 		UAC.IsHitTestVisible = true;
-
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = UAC.IsOn ? "Successfully enabled User Account Control (UAC)." : "Successfully disabled User Account Control (UAC).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button if needed
-		if (UAC.IsOn != initialUACState)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) =>
-			ShutdownHelper.Restart();
-		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
 	}
 
 	private void GetDEPState()
@@ -456,26 +363,11 @@ public sealed partial class SecurityPage : Page
 		{
 			if (policy == 0)
 			{
-				// remove infobar
-				SecurityInfo.Children.Clear();
-
-				// add infobar
-				var infoBar = new InfoBar
-				{
-					Title = DEP.IsOn ? "Successfully disabled Data Execution Prevention (DEP). A restart is required to apply the change." : "Successfully enabled Data Execution Prevention (DEP). A restart is required to apply the change.",
-					IsClosable = false,
-					IsOpen = true,
-					Severity = InfoBarSeverity.Success,
-					Margin = new Thickness(0, 0, 0, 12)
-				};
-				infoBar.ActionButton = new Button
-				{
-					Content = "Restart",
-					HorizontalAlignment = HorizontalAlignment.Right
-				};
-				((Button)infoBar.ActionButton).Click += (s, args) =>
-				ShutdownHelper.Restart();
-				SecurityInfo.Children.Add(infoBar);
+				StatusCenterHelper.AddCard(
+					"Data Execution Prevention (DEP) is enabled. Restart required.",
+					null,
+					ReturnResult.Success,
+					"\uEA18");
 			}
 
 			DEP.IsOn = true;
@@ -484,33 +376,18 @@ public sealed partial class SecurityPage : Page
 		{
 			if (policy == 2)
 			{
-				// remove infobar
-				SecurityInfo.Children.Clear();
-
-				// add infobar
-				var infoBar = new InfoBar
-				{
-					Title = DEP.IsOn ? "Successfully enabled Data Execution Prevention (DEP). A restart is required to apply the change." : "Successfully disabled Data Execution Prevention (DEP). A restart is required to apply the change.",
-					IsClosable = false,
-					IsOpen = true,
-					Severity = InfoBarSeverity.Success,
-					Margin = new Thickness(0, 0, 0, 12),
-					ActionButton = new Button
-					{
-						Content = "Restart",
-						HorizontalAlignment = HorizontalAlignment.Right
-					}
-				};
-				((Button)infoBar.ActionButton).Click += (s, args) =>
-				ShutdownHelper.Restart();
-				SecurityInfo.Children.Add(infoBar);
+				StatusCenterHelper.AddCard(
+					"Data Execution Prevention (DEP) is disabled. Restart required.",
+					null,
+					ReturnResult.Success,
+					"\uEA18");
 			}
 		}
 
 		isInitializingDEPState = false;
 	}
 
-	private async void DEP_Toggled(object sender, RoutedEventArgs e)
+	private void DEP_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (isInitializingDEPState)
 			return;
@@ -521,97 +398,37 @@ public sealed partial class SecurityPage : Page
 		// get active state
 		int policy = (int)PInvoke.GetSystemDEPPolicy();
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = DEP.IsOn ? "Enabling Data Execution Prevention (DEP)..." : "Disabling Data Execution Prevention (DEP)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Data Execution Prevention (DEP)", DEP.IsOn, "\uEA18");
 
 		// toggle dep
 		string output = Process.Start(new ProcessStartInfo("cmd.exe", $"/c {(DEP.IsOn ? "bcdedit /set nx OptIn" : "bcdedit /set nx AlwaysOff")}") { CreateNoWindow = true, RedirectStandardOutput = true })?.StandardOutput.ReadToEnd() ?? string.Empty;
 
 		if (output.Contains("error"))
 		{
-			// delay
-			await Task.Delay(500);
-
-			// re-enable hittestvisible
-			DEP.IsHitTestVisible = true;
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
+			StatusCenterHelper.RemoveItem(card);
 
 			// toggle back
 			isInitializingDEPState = true;
 			DEP.IsOn = !DEP.IsOn;
 			isInitializingDEPState = false;
 
-			// add infobar
-			SecurityInfo.Children.Add(new InfoBar
-			{
-				Title = "Failed to disable Data Execution Prevention (DEP) because secure boot is enabled.",
-				IsClosable = false,
-				IsOpen = true,
-				Severity = InfoBarSeverity.Error,
-				Margin = new Thickness(0, 0, 0, 12)
-			});
-
-			// delay
-			await Task.Delay(2000);
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
+			StatusCenterHelper.AddCard("Failed to disable Data Execution Prevention (DEP) because secure boot is enabled.", null, ReturnResult.Failed, "\uEA18");
 		}
 		else
 		{
-			// delay
-			await Task.Delay(500);
+			bool restartRequired = (DEP.IsOn && policy == 0) || (!DEP.IsOn && policy == 2);
 
-			// re-enable hittestvisible
-			DEP.IsHitTestVisible = true;
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
-
-			// add infobar
-			var infoBar = new InfoBar
-			{
-				Title = DEP.IsOn ? "Successfully enabled Data Execution Prevention (DEP)." : "Successfully disabled Data Execution Prevention (DEP).",
-				IsClosable = false,
-				IsOpen = true,
-				Severity = InfoBarSeverity.Success,
-				Margin = new Thickness(0, 0, 0, 12)
-			};
-			SecurityInfo.Children.Add(infoBar);
-
-			// add restart button if needed
-			if ((DEP.IsOn && policy == 0) || (!DEP.IsOn && policy == 2))
-			{
-				infoBar.Title += " A restart is required to apply the change.";
-				infoBar.ActionButton = new Button
-				{
-					Content = "Restart",
-					HorizontalAlignment = HorizontalAlignment.Right
-				};
-				((Button)infoBar.ActionButton).Click += (s, args) =>
-				ShutdownHelper.Restart();
-			}
-			else
-			{
-				// delay
-				await Task.Delay(2000);
-
-				// remove infobar
-				SecurityInfo.Children.Clear();
-			}
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_SettingToggle(
+				ReturnResult.Success,
+				"Data Execution Prevention (DEP)",
+				DEP.IsOn,
+				"\uEA18",
+				restartRequired);
 		}
+
+		// re-enable hittestvisible
+		DEP.IsHitTestVisible = true;
 	}
 
 	private void GetMemoryIntegrityState()
@@ -625,7 +442,7 @@ public sealed partial class SecurityPage : Page
 		isInitializingMemoryIntegrityState = false;
 	}
 
-	private async void MemoryIntegrity_Toggled(object sender, RoutedEventArgs e)
+	private void MemoryIntegrity_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (isInitializingMemoryIntegrityState)
 			return;
@@ -633,62 +450,21 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		MemoryIntegrity.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = MemoryIntegrity.IsOn ? "Enabling Hypervisor Enforced Code Integrity (HVCI)..." : "Disabling Hypervisor Enforced Code Integrity (HVCI)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Hypervisor Enforced Code Integrity (HVCI)", MemoryIntegrity.IsOn, "\uEA18");
 
 		// toggle
 		Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", MemoryIntegrity.IsOn ? 1 : 0, RegistryValueKind.DWord);
 
-		// delay
-		await Task.Delay(500);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"Hypervisor Enforced Code Integrity (HVCI)",
+			MemoryIntegrity.IsOn,
+			"\uEA18",
+			MemoryIntegrity.IsOn != initialMemoryIntegrityState);
 
 		// re-enable hittestvisible
 		MemoryIntegrity.IsHitTestVisible = true;
-
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = MemoryIntegrity.IsOn ? "Successfully enabled Hypervisor Enforced Code Integrity (HVCI)." : "Successfully disabled Hypervisor Enforced Code Integrity (HVCI).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button if needed
-		if (MemoryIntegrity.IsOn != initialMemoryIntegrityState)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) =>
-			ShutdownHelper.Restart();
-		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
 	}
 
 	private void GetVBSState()
@@ -711,18 +487,7 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		VirtualizationBasedSecurity.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = VirtualizationBasedSecurity.IsOn ? "Enabling Virtualization-based Security (VBS)..." : "Disabling Virtualization-based Security (VBS)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Virtualization-based Security (VBS)", VirtualizationBasedSecurity.IsOn, "\uEA18");
 
 		// toggle
 		Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity", VirtualizationBasedSecurity.IsOn ? 1 : 0, RegistryValueKind.DWord);
@@ -753,57 +518,26 @@ public sealed partial class SecurityPage : Page
 					VirtualizationBasedSecurity.IsOn = true;
 					isInitializingVBSState = false;
 
+					StatusCenterHelper.RemoveItem(card);
+
 					// re-enable hittestvisible
 					VirtualizationBasedSecurity.IsHitTestVisible = true;
-
-					// remove infobar
-					SecurityInfo.Children.Clear();
 
 					return;
 				}
 			}
 		}
 
-		// delay
-		await Task.Delay(500);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"Virtualization-based Security (VBS)",
+			VirtualizationBasedSecurity.IsOn,
+			"\uEA18",
+			VirtualizationBasedSecurity.IsOn != initialVBSState);
 
 		// re-enable hittestvisible
 		VirtualizationBasedSecurity.IsHitTestVisible = true;
-
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = VirtualizationBasedSecurity.IsOn ? "Successfully enabled Virtualization-based Security (VBS)." : "Successfully disabled Virtualization-based Security (VBS).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button if needed
-		if (VirtualizationBasedSecurity.IsOn != initialVBSState)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) =>
-				ShutdownHelper.Restart();
-		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
 	}
 
 	private void GetSpectreMeltdownState()
@@ -833,7 +567,7 @@ public sealed partial class SecurityPage : Page
 		isInitializingSpectreMeltdownState = false;
 	}
 
-	private async void SpectreMeltdown_Toggled(object sender, RoutedEventArgs e)
+	private void SpectreMeltdown_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (isInitializingSpectreMeltdownState)
 			return;
@@ -841,18 +575,7 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		SpectreMeltdown.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = SpectreMeltdown.IsOn ? "Enabling Spectre & Meltdown Mitigations..." : "Disabling Spectre & Meltdown Mitigations...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Spectre & Meltdown Mitigations", SpectreMeltdown.IsOn, "\uEA18");
 
 		if (SpectreMeltdown.IsOn)
 		{
@@ -881,46 +604,16 @@ public sealed partial class SecurityPage : Page
 			Registry.SetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", "FeatureSettingsOverride", 3, RegistryValueKind.DWord);
 		}
 
-		// delay
-		await Task.Delay(500);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"Spectre & Meltdown Mitigations",
+			SpectreMeltdown.IsOn,
+			"\uEA18",
+			SpectreMeltdown.IsOn != initialSpectreMeltdownState);
 
 		// re-enable hittestvisible
 		SpectreMeltdown.IsHitTestVisible = true;
-
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = SpectreMeltdown.IsOn ? "Successfully enabled Spectre & Meltdown Mitigations." : "Successfully disabled Spectre & Meltdown Mitigations.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button if needed
-		if (SpectreMeltdown.IsOn != initialSpectreMeltdownState)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
-			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) =>
-			ShutdownHelper.Restart();
-		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
-
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
 	}
 
 	private void GetProcessMitigationsState()
@@ -934,7 +627,7 @@ public sealed partial class SecurityPage : Page
 		isInitializingProcessMitigationsState = false;
 	}
 
-	private async void ProcessMitigations_Toggled(object sender, RoutedEventArgs e)
+	private void ProcessMitigations_Toggled(object sender, RoutedEventArgs e)
 	{
 		if (isInitializingProcessMitigationsState)
 			return;
@@ -942,18 +635,7 @@ public sealed partial class SecurityPage : Page
 		// disable hittestvisible to avoid double-clicking
 		ProcessMitigations.IsHitTestVisible = false;
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
-
-		// add infobar
-		SecurityInfo.Children.Add(new InfoBar
-		{
-			Title = ProcessMitigations.IsOn ? "Enabling Process Mitigations..." : "Disabling Process Mitigations...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
+		StatusCenterItem card = StatusCenterHelper.AddCard_SettingToggle(ReturnResult.InProgress, "Process Mitigations", ProcessMitigations.IsOn, "\uEA18");
 
 		// toggle process mitigations
 		RegistryKey? key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\kernel", true);
@@ -971,45 +653,42 @@ public sealed partial class SecurityPage : Page
 			}
 		}
 
-		// delay
-		await Task.Delay(500);
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_SettingToggle(
+			ReturnResult.Success,
+			"Process Mitigations",
+			ProcessMitigations.IsOn,
+			"\uEA18",
+			ProcessMitigations.IsOn != initialProcessMitigationsState);
 
 		// re-enable hittestvisible
 		ProcessMitigations.IsHitTestVisible = true;
+	}
 
-		// remove infobar
-		SecurityInfo.Children.Clear();
+	private void GetPowerShellExecutionPolicyState()
+	{
+		string? policy = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell", "ExecutionPolicy", null) as string
+			?? Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell", "ExecutionPolicy", null) as string
+			?? "Restricted";
 
-		// add infobar
-		var infoBar = new InfoBar
+		foreach (object element in PowerShellExecutionPolicy.Items)
 		{
-			Title = ProcessMitigations.IsOn ? "Successfully enabled Process Mitigations." : "Successfully disabled Process Mitigations.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		SecurityInfo.Children.Add(infoBar);
-
-		// add restart button if needed
-		if (ProcessMitigations.IsOn != initialProcessMitigationsState)
-		{
-			infoBar.Title += " A restart is required to apply the change.";
-			infoBar.ActionButton = new Button
+			if (element is ComboBoxItem item && item.Tag as string == policy)
 			{
-				Content = "Restart",
-				HorizontalAlignment = HorizontalAlignment.Right
-			};
-			((Button)infoBar.ActionButton).Click += (s, args) =>
-			ShutdownHelper.Restart();
+				PowerShellExecutionPolicy.SelectedItem = item;
+				break;
+			}
 		}
-		else
-		{
-			// delay
-			await Task.Delay(2000);
 
-			// remove infobar
-			SecurityInfo.Children.Clear();
-		}
+		isInitializingPowerShellExecutionPolicyState = false;
+	}
+
+	private void PowerShellExecutionPolicy_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (isInitializingPowerShellExecutionPolicyState)
+			return;
+
+		if (PowerShellExecutionPolicy.SelectedItem is ComboBoxItem item && item.Tag is string policy)
+			Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell", "ExecutionPolicy", policy, RegistryValueKind.String);
 	}
 }
