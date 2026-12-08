@@ -1,3 +1,4 @@
+using AutoOS.Core.Data.Models.Sound;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -8,16 +9,12 @@ public partial class FormFactorToImageIconConverter : IValueConverter
 {
 	public object Convert(object value, Type targetType, object parameter, string language)
 	{
-		uint formFactor = 0;
-		if (value is uint u)
-			formFactor = u;
-		else if (value is int i)
-			formFactor = (uint)i;
+		EndpointFormFactor formFactor = value is EndpointFormFactor factor ? factor : EndpointFormFactor.Unknown;
 
 		string icon = formFactor switch
 		{
-			3 => "Headphones.png",
-			4 or 5 => "Microphone.png",
+			EndpointFormFactor.Headphones => "Headphones.png",
+			EndpointFormFactor.Microphone or EndpointFormFactor.Headset or EndpointFormFactor.Handset => "Microphone.png",
 			_ => "Speaker.png"
 		};
 

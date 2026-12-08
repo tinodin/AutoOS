@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using AutoOS.App.Data.Enums.Network;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.Network;
 
 namespace AutoOS.App.Data.Models.Network;
@@ -16,24 +16,31 @@ public sealed partial class Node : ObservableObject, INotifyDataErrorInfo, IOrde
 	[DynamicDependency(nameof(DisplayOriginal), typeof(Node))]
 	[DynamicDependency(nameof(DisplayDefault), typeof(Node))]
 	[DynamicDependency(nameof(HasErrors), typeof(Node))]
-	internal Node(NodeKind nodeKind, DeviceInfo adapter, SettingState? state = null)
+	internal Node(NodeKind nodeKind, AdapterItem item, SettingState? state = null)
 	{
 		NodeKind = nodeKind;
-		Adapter = adapter;
+		Item = item;
 		State = state;
-		BaseDisplayName = state?.Setting.Name ?? adapter.FriendlyName;
+		BaseDisplayName = state?.Setting.Name ?? item.Device.FriendlyName;
 		DisplayName = BaseDisplayName;
+
+		if (nodeKind == NodeKind.Adapter)
+			item.PropertyChanged += OnItemPropertyChanged;
 	}
 
 	public NodeKind NodeKind { get; }
 
-	public DeviceInfo Adapter { get; }
+	public AdapterItem Item { get; }
+
+	public Device Device => Item.Device;
+
+	public Adapter Adapter => Item.Adapter;
 
 	public Setting? Setting => State?.Setting;
 
 	public string BaseDisplayName { get; }
 
-	public string Description => Setting?.Key ?? $"{Adapter.DriverType} {Adapter.CurrentVersion}";
+	public string Description => Setting?.Key ?? $"{Adapter.DriverType} {Device.DriverVersion}";
 
 	public bool IsExpanded { get; set; } = true;
 
@@ -59,7 +66,9 @@ public sealed partial class Node : ObservableObject, INotifyDataErrorInfo, IOrde
 
 	public bool IsModified => State?.IsModified == true;
 
-	public bool HasErrors => NodeKind == NodeKind.Setting && State?.HasErrors == true;
+	public bool HasErrors => (NodeKind == NodeKind.Setting && State?.HasErrors == true) || HasDeviceError;
+
+	public bool HasDeviceError => NodeKind == NodeKind.Adapter && Item.HasDeviceError;
 
 	public bool HasPendingRecommendation => State?.HasPendingRecommendation == true;
 
@@ -86,6 +95,14 @@ public sealed partial class Node : ObservableObject, INotifyDataErrorInfo, IOrde
 
 	public IEnumerable GetErrors(string? propertyName)
 	{
+		if (NodeKind == NodeKind.Adapter)
+		{
+			if (propertyName is null or nameof(DisplayName) && Item.ProblemStatus is { Length: > 0 } problemStatus)
+				return new[] { problemStatus };
+
+			return Array.Empty<string>();
+		}
+
 		if (propertyName is not null and not nameof(DisplayCurrent))
 			return Array.Empty<string>();
 		if (State == null || Setting == null)
@@ -108,5 +125,13 @@ public sealed partial class Node : ObservableObject, INotifyDataErrorInfo, IOrde
 			OnPropertyChanged(nameof(HasErrors));
 			ErrorsChanged?.Invoke(this, new DataErrorsChangedEventArgs(nameof(DisplayCurrent)));
 		}
+	}
+
+	private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+	{
+		OnPropertyChanged(e.PropertyName ?? string.Empty);
+		OnPropertyChanged(nameof(HasDeviceError));
+		OnPropertyChanged(nameof(HasErrors));
+		ErrorsChanged?.Invoke(this, new DataErrorsChangedEventArgs(nameof(DisplayName)));
 	}
 }

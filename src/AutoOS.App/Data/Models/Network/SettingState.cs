@@ -39,7 +39,7 @@ public sealed partial class SettingState(Setting setting) : ObservableObject
 	{
 		get
 		{
-			if (Setting.Type is NetworkSettingType.Int or NetworkSettingType.Dword
+			if (Setting.Type is SettingType.Int or SettingType.Dword
 				&& TryParseNumber(Value, out long current) && TryParseNumber(Setting.Default, out long defaultValue))
 				return current == defaultValue;
 
@@ -72,7 +72,7 @@ public sealed partial class SettingState(Setting setting) : ObservableObject
 			if (string.IsNullOrEmpty(Recommended))
 				return false;
 
-			if (Setting.Type is NetworkSettingType.Int or NetworkSettingType.Dword
+			if (Setting.Type is SettingType.Int or SettingType.Dword
 				&& TryParseNumber(Value, out long current) && TryParseNumber(Recommended, out long recommended))
 				return current != recommended;
 
@@ -87,7 +87,7 @@ public sealed partial class SettingState(Setting setting) : ObservableObject
 		List<string> lines = [$"Range: {setting.Min} - {setting.Max}"];
 		if (setting.Step.HasValue)
 			lines.Add($"Increment: {setting.Step.Value}");
-		if (setting.Type is NetworkSettingType.Int or NetworkSettingType.Dword)
+		if (setting.Type is SettingType.Int or SettingType.Dword)
 			lines.Add($"Base: {setting.Base}");
 
 		return string.Join(Environment.NewLine, lines);

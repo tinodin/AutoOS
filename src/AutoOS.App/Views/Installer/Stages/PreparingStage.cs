@@ -1,12 +1,15 @@
 using System.Text.Json.Nodes;
+using AutoOS.App.Data.Models.GPU;
 using System.Text.RegularExpressions;
 using AutoOS.Core.Data.Models.CPU;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.GPU;
+using AutoOS.Core.Data.Models.Network;
 using AutoOS.Core.Helpers.CPU;
 using AutoOS.Core.Helpers.Database;
-using AutoOS.Core.Helpers.Device;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Games;
+using NetworkHelper = AutoOS.Core.Helpers.Network.NetworkHelper;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -218,7 +221,7 @@ public static partial class PreparingStage
 	public static bool Deluge;
 	public static bool FreeDownloadManager;
 
-	public static List<GpuInfo> GPUs { get; set; } = [];
+	public static List<GpuSelection> GPUs { get; set; } = [];
 	public static bool MSI;
 	public static bool CRU;
 	public static bool ImportMonitorConfig;
@@ -237,12 +240,7 @@ public static partial class PreparingStage
 	public static bool VirtualizationBasedSecurity;
 	public static bool SpectreMeltdownMitigations;
 	public static bool ProcessMitigations;
-
 	public static int PCores;
-	public static int ECores;
-	public static int TCores;
-	public static int LogicalCores;
-	public static bool HyperThreading;
 
 	private static readonly ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
 
@@ -637,22 +635,21 @@ public static partial class PreparingStage
 					if (obj == null)
 						continue;
 
-					GPUs.Add(new GpuInfo
+					GPUs.Add(new GpuSelection
 					{
-						DeviceName = obj["Name"]?.ToString() ?? string.Empty,
-						PnPDeviceId = obj["PnPDeviceId"]?.ToString() ?? string.Empty,
-						VendorId = obj["VendorId"]?.ToString() ?? string.Empty,
-						DeviceId = obj["DeviceId"]?.ToString() ?? string.Empty,
-						Codename = obj["Codename"]?.ToString() ?? string.Empty,
-						Install = obj["Install"]?.GetValue<bool>() ?? false,
-						IsInstalled = obj["IsInstalled"]?.GetValue<bool>() ?? false,
-						RegistryPath = obj["RegistryPath"]?.ToString() ?? string.Empty,
-						Location = obj["Location"]?.ToString() ?? string.Empty,
-						ECC = obj["ECC"]?.GetValue<bool>() ?? false,
-						GspFirmware = obj["GspFirmware"]?.GetValue<bool>() ?? false,
-						HDCP = obj["HDCP"]?.GetValue<bool>() ?? false,
-						HDMIDPAudio = obj["HDMIDPAudio"]?.GetValue<bool>() ?? false,
-						CurrentVersion = obj["CurrentVersion"]?.ToString() ?? string.Empty
+						Device = new Device
+						{
+							InstanceId = obj["PnPDeviceId"]?.ToString() ?? string.Empty,
+							VendorId = obj["VendorId"]?.ToString() ?? string.Empty,
+							DeviceId = obj["DeviceId"]?.ToString() ?? string.Empty
+						},
+						Gpu = new Gpu(
+							obj["Codename"]?.ToString() ?? string.Empty,
+							obj["ECC"]?.GetValue<bool>() ?? false,
+							obj["GspFirmware"]?.GetValue<bool>() ?? false,
+							obj["HDCP"]?.GetValue<bool>() ?? false,
+							obj["HDMIDPAudio"]?.GetValue<bool>() ?? false),
+						Install = obj["Install"]?.GetValue<bool>() ?? false
 					});
 				}
 			}
@@ -674,17 +671,18 @@ public static partial class PreparingStage
 			SpectreMeltdownMitigations = (localSettings.Values["SpectreMeltdownMitigations"]?.ToString() == "1");
 			ProcessMitigations = (localSettings.Values["ProcessMitigations"]?.ToString() == "1");
 
-			CpuSetsInfo cpuSetsInfo = CpuHelper.GetCpuSets();
+			CpuTopology cpuSetsInfo = CpuHelper.GetTopology();
 			(List<CpuCore>? pCores, List<CpuCore> _) = CpuHelper.GroupCpuSetsByEfficiencyClass(cpuSetsInfo);
 			PCores = pCores?.Count ?? 0;
-			HyperThreading = cpuSetsInfo.HyperThreading;
 
 			(DiscordAccount, DiscordKeybinds, EpicGamesGames, SteamGames, RiotClientAccount, RiotClientGames) = await CheckAccountsAndGames();
 
-			List<DeviceInfo> nics = DeviceHelper.GetDevices(DeviceType.NIC);
-			Wifi = nics.Any(device => device.NicType == NicDeviceType.WiFi);
+			List<Device> nics = DevicesHelper.GetDevices(DeviceCategory.NetworkAdapter);
+			var adapters = nics.ToDictionary(nic => nic.InstanceId, nic => NetworkHelper.GetAdapter(nic));
+
+			Wifi = adapters.Values.Any(adapter => adapter.Type == AdapterType.WiFi);
 			TxIntDelay = nics.Any(device => Registry.LocalMachine.OpenSubKey(device.RegistryPath)?.GetValue("TxIntDelay") != null);
-			NetAdapterCx = nics.Any(device => device.IsActive && device.DriverType == NicDriverType.NetAdapterCx);
+			NetAdapterCx = adapters.Values.Any(adapter => adapter.IsActive && adapter.DriverType == DriverType.NetAdapterCx);
 		});
 
 		InstallPage.Info.Severity = InfoBarSeverity.Informational;

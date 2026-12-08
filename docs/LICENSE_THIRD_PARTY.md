@@ -1,31 +1,4 @@
-﻿# 📜 License & Credits
-
-## 🙏 Credits
-
-**ghost1372 (Mahdi Hosseini):**  
-Thank you for creating [DevWinUI](https://github.com/ghost1372/DevWinUI). It inspired me to learn C# and rewrite this project in WinUI 3. I appreciate your quick responses, fixes to issues, and the helpful [workflow file](https://github.com/ghost1372/DevWinUI/blob/main/.github/workflows/publish-release.yml), which I adapted for this project.
-
----
-
-**rgl (Rui Lopes):**  
-Thank you for creating [uup-dump-get-windows-iso](https://github.com/rgl/uup-dump-get-windows-iso), which I adapted to automatically build the latest Windows release in order to speed up and simplify AutoOS installation.
-
----
-
-**cschneegans (Christoph Schneegans):**  
-Thank you for creating [unattend-generator](https://github.com/cschneegans/unattend-generator), which helps AutoOS installation to be seamless.
-
----
-
-**m417z (Michael Maltsev):**  
-Thank you for creating [Windhawk](https://github.com/ramensoftware/windhawk) and for helping me to publish my mod [Auto Theme Switcher](https://windhawk.net/mods/auto-theme-switcher).
-
----
-
-**Imribiy:**  
-Thank you for creating [AMD GPU Tweaks](https://github.com/imribiy/amd-gpu-tweaks).  
-
-## 📜 License
+﻿# 📜 License
 
 This project is licensed under the **GNU General Public License v3.0**. See the `LICENSE` file for details.
 
@@ -233,3 +206,15 @@ The license for original unRAR code has the following restriction:
 --
 ```
 - Source: [7-Zip](https://www.7-zip.org)
+
+8. **PCI IDs database (`pci.ids`)**
+```
+The contents of the database and the generated files can be distributed under
+the terms of either the GNU General Public License (version 2 or later) or of
+the 3-clause BSD License.
+
+The database is a compilation of factual data, and as such the copyright only
+covers the aggregation and formatting. The copyright is held by Martin Mares
+and Albert Pool.
+```
+- Source: [pciutils/pciids](https://github.com/pciutils/pciids)

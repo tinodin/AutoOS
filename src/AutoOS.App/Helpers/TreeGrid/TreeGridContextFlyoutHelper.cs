@@ -14,7 +14,7 @@ namespace AutoOS.App.Helpers.TreeGrid;
 
 public static class TreeGridContextFlyoutHelper
 {
-	public static void HandleCellContextRequested<TNode>(object sender, ContextRequestedEventArgs args, Func<TNode, string, IReadOnlyList<(string Text, string Value)>> getItems, ICommand copyTextCommand) where TNode : class
+	public static void HandleCellContextRequested<TNode>(object sender, ContextRequestedEventArgs args, Func<TNode, string, IReadOnlyList<(string Text, string Value)>> getItems, ICommand copyTextCommand, Func<TNode, string, IReadOnlyList<(string Text, string Glyph, Action Action)>?>? getActions = null) where TNode : class
 	{
 		if (sender is not SfTreeGrid treeGrid)
 			return;
@@ -31,7 +31,7 @@ public static class TreeGridContextFlyoutHelper
 			if (pressedMapping == null)
 				return;
 			args.TryGetPosition(cell, out Point pointerPosition);
-			ShowCellContextFlyout(getItems(pressedNode, pressedMapping), copyTextCommand, cell, pointerPosition);
+			ShowCellContextFlyout(getItems(pressedNode, pressedMapping), copyTextCommand, cell, pointerPosition, getActions?.Invoke(pressedNode, pressedMapping));
 			return;
 		}
 
@@ -47,7 +47,7 @@ public static class TreeGridContextFlyoutHelper
 		if (node == null)
 			return;
 		FrameworkElement target = manager.CurrentCell?.Element ?? treeGrid;
-		ShowCellContextFlyout(getItems(node, mappingName), copyTextCommand, target, null);
+		ShowCellContextFlyout(getItems(node, mappingName), copyTextCommand, target, null, getActions?.Invoke(node, mappingName));
 	}
 
 	public static void ShowHeaderContextFlyout(object sender, TreeGridContextFlyoutEventArgs e)
@@ -89,9 +89,9 @@ public static class TreeGridContextFlyoutHelper
 		flyout.Items.Add(clear);
 	}
 
-	public static void ShowCellContextFlyout(IReadOnlyList<(string Text, string Value)> items, ICommand copyTextCommand, FrameworkElement target, Point? position)
+	public static void ShowCellContextFlyout(IReadOnlyList<(string Text, string Value)> items, ICommand copyTextCommand, FrameworkElement target, Point? position, IReadOnlyList<(string Text, string Glyph, Action Action)>? actions = null)
 	{
-		if (items.Count == 0)
+		if (items.Count == 0 && actions is not { Count: > 0 })
 			return;
 
 		var flyout = new Microsoft.UI.Xaml.Controls.MenuFlyout();
@@ -105,6 +105,23 @@ public static class TreeGridContextFlyoutHelper
 				CommandParameter = Value,
 				Icon = new FontIcon { Glyph = "\uE8C8" }
 			});
+		}
+
+		if (actions is { Count: > 0 })
+		{
+			if (items.Count > 0)
+				flyout.Items.Add(new MenuFlyoutSeparator());
+
+			foreach ((string? text, string? glyph, Action? onClick) in actions)
+			{
+				var menuItem = new MenuFlyoutItem
+				{
+					Text = text,
+					Icon = new FontIcon { Glyph = glyph }
+				};
+				menuItem.Click += (_, _) => onClick();
+				flyout.Items.Add(menuItem);
+			}
 		}
 
 		if (position.HasValue)

@@ -6,6 +6,7 @@ using AutoOS.App.Data.Enums;
 using AutoOS.App.Data.Enums.Bios;
 using AutoOS.App.Data.Models.Bios;
 using AutoOS.App.Extensions;
+using AutoOS.App.Helpers.StatusCenter;
 using AutoOS.App.Services;
 using AutoOS.App.Services.Bios;
 using AutoOS.App.ViewModels.Dialogs.Bios;
@@ -17,7 +18,7 @@ using Microsoft.Windows.Storage.Pickers;
 
 namespace AutoOS.App.ViewModels;
 
-public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosService, IBiosBackupService backupService, IDialogService dialogService, IStatusCenterService statusCenterService) : ObservableObject
+public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosService, IBiosBackupService backupService, IDialogService dialogService) : ObservableObject
 {
 	private readonly Stack<Dictionary<Setting, string?>> _undoStates = [];
 
@@ -349,7 +350,7 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 			.ToDictionary(pair => pair.Key, pair => pair.Value);
 
 		string changesText = modified.Count == 1 ? "1 change" : $"{modified.Count} changes";
-		StatusCenterItem card = statusCenterService.Begin($"Writing {changesText} to NVRAM", "\uE74E");
+		StatusCenterItem card = StatusCenterHelper.AddCard_WriteNvram(ReturnResult.InProgress, changesText);
 
 		(PageMode result, IReadOnlyList<Setting> failed) = await biosService.WriteToNvramAsync(modified);
 
@@ -374,14 +375,15 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 		int succeeded = modified.Count - failed.Count;
 		string failedNames = string.Join(", ", failed.Select(static setting => setting.Name));
 		string failedSubHeader = $"Failed settings: {failedNames}";
+		StatusCenterHelper.RemoveItem(card);
 		if (failed.Count == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, $"Wrote {changesText} to NVRAM");
+			StatusCenterHelper.AddCard_WriteNvram(ReturnResult.Success, changesText);
 		else if (succeeded == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to write {changesText} to NVRAM", failedSubHeader);
+			StatusCenterHelper.AddCard_WriteNvram(ReturnResult.Failed, changesText, failedSubHeader);
 		else
 		{
-			statusCenterService.Complete(card, ReturnResult.Success, $"Wrote {succeeded} change{(succeeded == 1 ? "" : "s")} to NVRAM");
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to write {failed.Count} change{(failed.Count == 1 ? "" : "s")} to NVRAM", failedSubHeader);
+			StatusCenterHelper.AddCard_WriteNvram(ReturnResult.Success, $"{succeeded} change{(succeeded == 1 ? string.Empty : "s")}");
+			StatusCenterHelper.AddCard_WriteNvram(ReturnResult.Failed, $"{failed.Count} change{(failed.Count == 1 ? string.Empty : "s")}", failedSubHeader);
 		}
 
 		PageState = result;
@@ -403,12 +405,13 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 
 		PageState = PageMode.Writing;
 		string fileName = Path.GetFileName(file) ?? file;
-		StatusCenterItem card = statusCenterService.Begin($"Restoring \"{fileName}\"", "\uE777");
+		StatusCenterItem card = StatusCenterHelper.AddCard_BiosRestore(ReturnResult.InProgress, fileName);
 
 		BackupFile? backup = await BiosBackupService.ReadBackupFileAsync(file);
 		if (backup == null || backup.Settings is not { Count: > 0 })
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to restore \"{fileName}\"", $"\"{file}\" is not a valid BIOS backup");
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Failed, fileName, subHeader: $"\"{file}\" is not a valid BIOS backup");
 			PageState = PageMode.Loaded;
 			return;
 		}
@@ -460,18 +463,19 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 		int failedCount = unapplied.Count;
 		string unappliedNames = string.Join(", ", unapplied.Select(static setting => setting.Name));
 		string? failedSubHeader = unappliedNames.Length > 0 ? $"Failed settings: {unappliedNames}" : null;
-		string restoredText = $"{appliedCount} setting{(appliedCount == 1 ? "" : "s")}";
+		string restoredText = $"{appliedCount} setting{(appliedCount == 1 ? string.Empty : "s")}";
 		string restoredSubHeader = $"Restored {restoredText} from \"{file}\"";
+		StatusCenterHelper.RemoveItem(card);
 		if (failedCount == 0 && matchedCount == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to restore \"{fileName}\"", $"\"{file}\" does not contain settings for this system's BIOS");
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Failed, fileName, subHeader: $"\"{file}\" does not contain settings for this system's BIOS");
 		else if (failedCount == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, $"Restored {restoredText} from \"{fileName}\"", restoredSubHeader);
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Success, fileName, $"Restored {restoredText} from \"{fileName}\"", restoredSubHeader);
 		else if (appliedCount == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to restore \"{fileName}\"", failedSubHeader);
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Failed, fileName, subHeader: failedSubHeader);
 		else
 		{
-			statusCenterService.Complete(card, ReturnResult.Success, $"Restored {restoredText} from \"{fileName}\"", restoredSubHeader);
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to restore {failedCount} setting{(failedCount == 1 ? "" : "s")} from \"{fileName}\"", failedSubHeader);
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Success, fileName, $"Restored {restoredText} from \"{fileName}\"", restoredSubHeader);
+			StatusCenterHelper.AddCard_BiosRestore(ReturnResult.Failed, fileName, $"Failed to restore {failedCount} setting{(failedCount == 1 ? string.Empty : "s")} from \"{fileName}\"", failedSubHeader);
 		}
 
 		PageState = result;
@@ -547,24 +551,24 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 		return changed;
 	}
 
-	public static IReadOnlyList<(string Text, string Value)> GetContextFlyoutItems(Node node, string columnMappingName)
+	public static (string Text, string Value)[] GetContextFlyoutItems(Node node, string columnMappingName)
 	{
 		if (node.NodeKind == NodeKind.Root)
 		{
-			return Array.Empty<(string Text, string Value)>();
+			return [];
 		}
 		if (node.NodeKind == NodeKind.Path)
 		{
 			if (columnMappingName == nameof(Node.DisplayName))
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Path", node.FullPath)
-				};
+				];
 			}
 			else
 			{
-				return Array.Empty<(string Text, string Value)>();
+				return [];
 			}
 		}
 		else if (node.NodeKind == NodeKind.Setting)
@@ -573,8 +577,8 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 
 			if (columnMappingName == nameof(Node.DisplayName))
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Path", setting.Path),
 					("Copy Setting", setting.Name),
 					("Copy Description", setting.Description),
@@ -585,7 +589,7 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 					("Copy Token", setting.Token),
 					("Copy Offset", HiiHelper.ToHexString(setting.Offset)),
 					("Copy Width", HiiHelper.ToHexString(setting.Width)),
-				};
+				];
 			}
 
 			string displayValue = columnMappingName switch
@@ -599,25 +603,25 @@ public sealed partial class BiosSettingsPageViewModel(IBiosSettingsService biosS
 
 			if (setting.Options.Count > 0)
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Value", displayValue)
-				};
+				];
 			}
 			else
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Value", displayValue),
 					("Copy Minimum", setting.Minimum?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
 					("Copy Maximum", setting.Maximum?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
 					("Copy Increment", setting.Increment?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
-				};
+				];
 			}
 		}
 		else
 		{
-			return Array.Empty<(string Text, string Value)>();
+			return [];
 		}
 	}
 

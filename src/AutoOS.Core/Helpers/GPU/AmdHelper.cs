@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using AutoOS.Core.Common;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Data.Models.GPU;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
-using AutoOS.Core.Data.Models.GPU;
 using AutoOS.Core.Helpers.Processes;
 using AutoOS.Core.Helpers.Registry;
+using AutoOS.Core.Helpers.Sound;
 using AutoOS.Core.Helpers.TaskScheduler;
 using Microsoft.Win32;
 
@@ -15,9 +18,9 @@ public static partial class AmdHelper
 {
 	private static readonly HttpClient httpClient = new();
 
-	public static async Task<(string? newestVersion, string? newestDownloadUrl)> CheckUpdate(GpuInfo gpu)
+	public static async Task<(string? newestVersion, string? newestDownloadUrl)> CheckUpdate(Device device)
 	{
-		string deviceId = gpu.DeviceId;
+		string deviceId = device.DeviceId;
 		string? newestVersion = null;
 		string? newestDownloadUrl = null;
 
@@ -85,7 +88,7 @@ public static partial class AmdHelper
 		return (newestVersion, newestDownloadUrl);
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(GpuInfo gpu, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(Device device, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
 	{
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
@@ -99,16 +102,15 @@ public static partial class AmdHelper
 			($@"Stripping AMD driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Applications", "RadeonSoftwareSlimmer", "RadeonSoftwareSlimmer.exe"), $@"--extracted-installer ""{Path.Combine(Path.GetTempPath(), "AMD", "driver")}"" --config ""{Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Applications", "RadeonSoftwareSlimmer", "config.ini")}""") { CreateNoWindow = true })!.WaitForExitAsync(), null),
 
 			// install amd driver
-            (gpu.IsInstalled ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "AMD", "driver", "Setup.exe"), Arguments = "-install", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), null),
-			(gpu.IsInstalled ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Task.Delay(3000), null),
-			(gpu.IsInstalled ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => GpuHelper.RefreshGpu(gpu), null),
+            (device.HasDriver ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "AMD", "driver", "Setup.exe"), Arguments = "-install", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), null),
+			(device.HasDriver ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Task.Delay(3000), null),
 			("Cleaning up AMD files", async () => { string path = Path.Combine(Path.GetTempPath(), "AMD"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
 		};
 
 		return actions;
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(GpuInfo gpu)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(Device device, Gpu gpu)
 	{
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
@@ -149,127 +151,127 @@ public static partial class AmdHelper
 			(@"Setting ""Theme"" to ""System""", async () => await Process.Start(new ProcessStartInfo { FileName = "reg.exe", Arguments = @"unload HKU\DefaultUser", CreateNoWindow = true })!.WaitForExitAsync(), null),
 
 			// disable "radeon™ super resolution"
-			(@"Disabling ""Radeon™ Super Resolution""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_RadeonUpscalingEnabled", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Radeon™ Super Resolution""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_RadeonUpscalingEnabled", 0, RegistryValueKind.DWord), null),
 
 			// disable "amd fluid motion frames 2.1"
-			(@"Disabling ""AMD Fluid Motion Frames 2.1""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DrvFrameGenEnabled", new byte[] { 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""AMD Fluid Motion Frames 2.1""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DrvFrameGenEnabled", new byte[] { 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
 
 			// disable "radeon™ anti lag"
-			(@"Disabling ""Radeon™ Anti Lag""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_DeLagEnabled", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Radeon™ Anti Lag""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_DeLagEnabled", 0, RegistryValueKind.DWord), null),
 
 			// disable "radeon™ boost"
-			(@"Disabling ""Radeon™ Boost""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_RadeonBoostEnabled", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Radeon™ Boost""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_RadeonBoostEnabled", 0, RegistryValueKind.DWord), null),
 
 			// disable "radeon™ chill"
-			(@"Disabling ""Radeon™ Chill""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_ChillEnabled", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Radeon™ Chill""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_ChillEnabled", 0, RegistryValueKind.DWord), null),
 
 			// disable "radeon™ image sharpening"
-			(@"Disabling ""Radeon™ Image Sharpening""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_USUEnable", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Radeon™ Image Sharpening""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_USUEnable", 0, RegistryValueKind.DWord), null),
 
 			// disable "radeon™ enhanced sync"
-			(@"Disabling ""Radeon™ Enhanced Sync""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "TurboSync", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Radeon™ Enhanced Sync""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "TurboSync", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
 
 			// set "wait for vertical refresh" to "off, unless application specifies"
-			(@"Setting ""Wait for Vertical Refresh"" to Off, unless application specifies", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "VSyncControl", new byte[] {0x31, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Wait for Vertical Refresh"" to Off, unless application specifies", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "VSyncControl", new byte[] {0x31, 0x00 }, RegistryValueKind.Binary), null),
 
 			// disable "frame rate target control"
-			(@"Disabling ""Frame rate target control""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_FRTEnabled", 0, RegistryValueKind.DWord), null),
+			(@"Disabling ""Frame rate target control""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_FRTEnabled", 0, RegistryValueKind.DWord), null),
 
 			// set "anti-aliasing" to "use application settings"
-			(@"Setting ""Anti-Aliasing"" to Use application settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "EQAA", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Anti-Aliasing"" to Use application settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "EQAA", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
 
 			// set "anti-aliasing method" to "multisampling"
-			(@"Setting ""Anti-Aliasing Method"" to Multisampling", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "ASTT", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Anti-Aliasing Method"" to Multisampling", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "ASTT", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
 
 			// disable "morphological anti-aliasing"
-			(@"Disabling ""Morphological Anti-Aliasing""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "MLF", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Morphological Anti-Aliasing""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "MLF", new byte[] {0x30, 0x00 }, RegistryValueKind.Binary), null),
 
 			// set "texture filtering quality" to "performance"
-			(@"Setting ""Texture Filtering Quality"" to Performance", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "TFQ", new byte[] {0x32, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Texture Filtering Quality"" to Performance", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "TFQ", new byte[] {0x32, 0x00 }, RegistryValueKind.Binary), null),
 
 			// enable "surface format optimization"
-			(@"Enabling ""Surface Format Optimization""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "SurfaceFormatReplacements", new byte[] {0x31, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Enabling ""Surface Format Optimization""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "SurfaceFormatReplacements", new byte[] {0x31, 0x00 }, RegistryValueKind.Binary), null),
 
 			// set "tessellation mode" to "override application setting"
-			(@"Setting ""Tessellation Mode"" to Override application setting", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "Tessellation_OPTION", new byte[] { 0x32, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Tessellation Mode"" to Override application setting", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "Tessellation_OPTION", new byte[] { 0x32, 0x00 }, RegistryValueKind.Binary), null),
 
 			// set "maximum tessellation level" to "off"
-			(@"Setting ""Maximum Tessellation Level"" to Off", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "Tessellation", new byte[] { 0x31, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Maximum Tessellation Level"" to Off", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "Tessellation", new byte[] { 0x31, 0x00 }, RegistryValueKind.Binary), null),
 
 			// disable "opengl triple buffering"
-			(@"Disabling ""OpenGL Triple Buffering""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "EnableTripleBuffering", new byte[] { 0x30, 0x00 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""OpenGL Triple Buffering""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "EnableTripleBuffering", new byte[] { 0x30, 0x00 }, RegistryValueKind.Binary), null),
 
 			// disable "10-bit pixel format"
-			(@"Disabling ""10-Bit Pixel Format""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{gpu.RegistryPath}\UMD", "VisualEnhancements_Capabilities", new byte[] { 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Disabling ""10-Bit Pixel Format""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_10BitMode", 2, RegistryValueKind.DWord), null),
+			(@"Disabling ""10-Bit Pixel Format""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"{device.RegistryPath}\UMD", "VisualEnhancements_Capabilities", new byte[] { 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""10-Bit Pixel Format""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_10BitMode", 2, RegistryValueKind.DWord), null),
 
 			// Credit: imribiy
-			// https://github.com/imribiy/amd-gpu-tweaks
+			// https://github.com/imribiy/amd-device-tweaks
 			// configuring miscellaneous amd settings
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "StutterMode", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_EnableAmdFendrOptions", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_FramePacingSupport", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalDisableStutter", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableBlockWrite", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableFBCSupport", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableFBCForFullScreenApp", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_Force3DPerformanceMode", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_ForceHighDPMLevel", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_SclkDeepSleepDisable", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_GfxOffControl", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_ThermalAutoThrottlingEnable", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_EnableRaceToIdle", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableUlps", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableUlps_NA", "0", RegistryValueKind.String), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PP_DisableULPS", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_EnableULPS", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "KMD_ForceD3ColdSupport", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableAspmL0s", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableAspmL1", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableAspmL1SS", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableAspmL0s", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableAspmL1", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableVceClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableSamuClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableRomMGCGClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxCoarseGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxFineGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableHdpMGClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableVceSwClockGating", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableUvdClockGating", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableGfxClockGatingThruSmu", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableSysClockGatingThruSmu", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableXdmaSclkGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalFineGrainClockGating", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableRomMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableNbioMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableMcMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "IRQMgrDisableIHClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxMGLS", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableHdpClockPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableUVDPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableVCEPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableAcpPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableDrmdmaPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGfxCGPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableStaticGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableDynamicGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableCpPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGDSPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableXdmaPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableGFXPipelinePowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisableQuickGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DisablePowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "SMU_DisableMmhubPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "SMU_DisableAthubPowerGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalForceMaxDisplayClock", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalDisableClockGating", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalDisableDeepSleep", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "DalDisableDiv2", 1, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableSpreadSpectrum", 0, RegistryValueKind.DWord), null),
-			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableVcePllSpreadSpectrum", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "StutterMode", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_EnableAmdFendrOptions", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_FramePacingSupport", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalDisableStutter", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableBlockWrite", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableFBCSupport", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableFBCForFullScreenApp", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_Force3DPerformanceMode", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_ForceHighDPMLevel", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_SclkDeepSleepDisable", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_GfxOffControl", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_ThermalAutoThrottlingEnable", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_EnableRaceToIdle", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableUlps", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableUlps_NA", "0", RegistryValueKind.String), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PP_DisableULPS", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_EnableULPS", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "KMD_ForceD3ColdSupport", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableAspmL0s", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableAspmL1", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableAspmL1SS", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableAspmL0s", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableAspmL1", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableVceClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableSamuClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableRomMGCGClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxCoarseGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxFineGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableHdpMGClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableVceSwClockGating", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableUvdClockGating", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableGfxClockGatingThruSmu", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableSysClockGatingThruSmu", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableXdmaSclkGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalFineGrainClockGating", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableRomMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableNbioMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableMcMediumGrainClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "IRQMgrDisableIHClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxMGLS", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableHdpClockPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableUVDPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableVCEPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableAcpPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableDrmdmaPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGfxCGPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableStaticGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableDynamicGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableCpPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGDSPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableXdmaPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableGFXPipelinePowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisableQuickGfxMGPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DisablePowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "SMU_DisableMmhubPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "SMU_DisableAthubPowerGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalForceMaxDisplayClock", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalDisableClockGating", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalDisableDeepSleep", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "DalDisableDiv2", 1, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableSpreadSpectrum", 0, RegistryValueKind.DWord), null),
+			(@"Configuring Miscellaneous AMD Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableVcePllSpreadSpectrum", 0, RegistryValueKind.DWord), null),
 
 			// disable "amd noise suppression"
 			(@"Disabling ""AMD Noise Suppression""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.CurrentUser, @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AMDNoiseSuppression", new byte[] { 0x03 }, RegistryValueKind.Binary), null),
@@ -282,7 +284,7 @@ public static partial class AmdHelper
 			("Disabling unnecessary services", async () => TaskSchedulerHelper.Toggle("StartCN", false), null),
 
 			// disable high-definition multimedia interface (hdmi)/displayport (dp) audio
-			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => GpuHelper.ToggleHdmiDpAudio(gpu, false), () => gpu.HDMIDPAudio == false)
+			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => { foreach (string id in DevicesHelper.GetSiblingInstanceIds(device.Location, Constants.Device.SystemClassGuid)) DevicesHelper.SetState(id, false); }, () => gpu.HdmiDpAudio == false)
 		};
 
 		return actions;

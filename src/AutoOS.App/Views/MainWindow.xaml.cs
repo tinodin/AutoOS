@@ -1,5 +1,5 @@
 using AutoOS.App.Assets.NavViewMenu;
-using AutoOS.App.Services;
+using AutoOS.App.Helpers.StatusCenter;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
 	{
 		Instance = this;
 		InitializeComponent();
-		Ioc.Default.GetRequiredService<IStatusCenterService>().Attach(AppStatusCenterButton);
+		StatusCenterHelper.Attach(AppStatusCenterButton);
 		ExtendsContentIntoTitleBar = true;
 		SetTitleBar(AppTitleBar);
 		AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;

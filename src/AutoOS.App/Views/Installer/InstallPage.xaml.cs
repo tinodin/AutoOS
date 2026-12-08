@@ -106,7 +106,7 @@ public sealed partial class InstallPage : Page
 		localSettings.Values.Remove("actionIndex");
 		try
 		{
-			await LogHelper.Log(PreparingStage.GPUs);
+			await LogHelper.Log();
 		}
 		catch (Exception ex)
 		{
@@ -177,7 +177,7 @@ public sealed partial class InstallPage : Page
 					{
 						try
 						{
-							LogHelper.LogError(ex, PreparingStage.GPUs, previousTitle);
+							LogHelper.LogError(ex, actionTitle: previousTitle);
 						}
 						catch (Exception exception)
 						{
@@ -251,7 +251,7 @@ public sealed partial class InstallPage : Page
 				{
 					try
 					{
-						LogHelper.LogError(ex, PreparingStage.GPUs, previousTitle);
+						LogHelper.LogError(ex, actionTitle: previousTitle);
 					}
 					catch { }
 

@@ -3,6 +3,7 @@ AdjustTokenPrivileges
 CLSCTX
 CM_Free_Log_Conf_Handle
 CM_Free_Res_Des_Handle
+CM_Get_DevNode_Property
 CM_Get_DevNode_Status
 CM_Get_Device_ID
 CM_Get_First_Log_Conf
@@ -30,7 +31,12 @@ CryptProtectData
 CryptUnprotectData
 DEVICE_STATE
 DEVPKEY_Device_DriverVersion
+DEVPKEY_Device_ProblemCode
+DEVPKEY_Device_ProblemStatus
+DEVPKEY_PciDevice_BaseClass
 DEVPKEY_PciDevice_InterruptMessageMaximum
+DEVPKEY_PciDevice_InterruptSupport
+DEVPKEY_PciDevice_SubClass
 DI_FUNCTION
 DeleteService
 DeviceIoControl
@@ -44,11 +50,16 @@ EnumDisplayDevices
 EnumDisplaySettings
 EnumServicesStatusEx
 ExitWindowsEx
+FORMAT_MESSAGE_OPTIONS
 FileOpenDialog
 FileSaveDialog
+FormatMessage
+FreeMibTable
 GetAdaptersAddresses
 GetFirmwareEnvironmentVariableEx
 GetFullPathNameW
+GetIfTable2
+GetModuleHandle
 GetPwrCapabilities
 GetSystemCpuSetInformation
 GetSystemFirmwareTable
@@ -73,6 +84,7 @@ LookupPrivilegeValue
 MEMORYSTATUSEX
 MEMORY_BASIC_INFORMATION
 MMDeviceEnumerator
+MIB_IF_ROW2
 NCryptOpenKey
 NCryptOpenStorageProvider
 NCryptSignHash

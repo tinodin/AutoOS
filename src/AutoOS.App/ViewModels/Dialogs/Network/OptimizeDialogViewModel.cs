@@ -1,15 +1,15 @@
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.App.Data.Models.Network;
 
 namespace AutoOS.App.ViewModels.Dialogs.Network;
 
 public sealed partial class OptimizeDialogViewModel : BaseDialogViewModel
 {
-	public IReadOnlyList<DeviceInfo> Adapters { get; }
+	public IReadOnlyList<AdapterItem> Adapters { get; }
 
 	[ObservableProperty]
-	public partial IReadOnlyList<DeviceInfo> SelectedAdapters { get; set; } = [];
+	public partial IReadOnlyList<AdapterItem> SelectedAdapters { get; set; } = [];
 
-	public OptimizeDialogViewModel(IEnumerable<DeviceInfo> adapters, Func<DeviceInfo, bool> canApply)
+	public OptimizeDialogViewModel(IEnumerable<AdapterItem> adapters, Func<AdapterItem, bool> canApply)
 	{
 		Adapters = adapters.Where(canApply).ToList();
 		Title = "Optimize network adapters settings";
@@ -18,5 +18,5 @@ public sealed partial class OptimizeDialogViewModel : BaseDialogViewModel
 		IsPrimaryButtonEnabled = false;
 	}
 
-	partial void OnSelectedAdaptersChanged(IReadOnlyList<DeviceInfo> value) => IsPrimaryButtonEnabled = value.Count > 0;
+	partial void OnSelectedAdaptersChanged(IReadOnlyList<AdapterItem> value) => IsPrimaryButtonEnabled = value.Count > 0;
 }

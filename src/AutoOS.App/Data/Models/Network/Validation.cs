@@ -13,7 +13,7 @@ public static class Validation
 		if (string.IsNullOrWhiteSpace(state.Value))
 			return setting.Optional ? [] : ["Value is empty"];
 
-		if (setting.Type == NetworkSettingType.Edit)
+		if (setting.Type == SettingType.Edit)
 		{
 			if (setting.LimitText is { } limit && state.Value.Length > limit)
 				return [$"Value cannot exceed {limit} characters"];
@@ -23,8 +23,8 @@ public static class Validation
 		if (!SettingState.TryParseNumber(setting, state.Value, out long value))
 			return ["Value must be a number"];
 
-		long minimum = setting.Min ?? (setting.Type == NetworkSettingType.Dword ? 0L : int.MinValue);
-		long maximum = setting.Max ?? (setting.Type == NetworkSettingType.Dword ? (long)uint.MaxValue : int.MaxValue);
+		long minimum = setting.Min ?? (setting.Type == SettingType.Dword ? 0L : int.MinValue);
+		long maximum = setting.Max ?? (setting.Type == SettingType.Dword ? (long)uint.MaxValue : int.MaxValue);
 		if (value < minimum || value > maximum)
 			return [$"Value must be between {minimum} and {maximum}"];
 		if (setting.Step is > 0 && (value - (setting.Min ?? 0)) % setting.Step.Value != 0)

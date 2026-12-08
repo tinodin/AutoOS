@@ -8,7 +8,8 @@
 	xmlns:dev="using:DevWinUI"
 	xmlns:local="using:AutoOS.App.Views.Settings"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-	xmlns:models="using:AutoOS.Core.Data.Models.Device"
+	xmlns:models="using:AutoOS.Core.Data.Models.Devices"
+	xmlns:sound="using:AutoOS.Core.Data.Models.Sound"
 	xmlns:uc="using:AutoOS.App.UserControls"
 	xmlns:views="using:AutoOS.App.Views.Settings"
 	xmlns:wctconverters="using:CommunityToolkit.WinUI.Converters"
@@ -50,16 +51,16 @@
 				<dev:SimpleSettingsGroup
 					Margin="0,-32,0,0"
 					Header="Output"
-					Visibility="{x:Bind HasOutputDevice, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+					Visibility="{x:Bind ViewModel.HasOutputDevice, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
 					<dev:SettingsGroup
-						Description="{x:Bind CurrentOutput.Description, Mode=OneWay}"
-						Header="{x:Bind CurrentOutput.FriendlyName, Mode=OneWay}"
-						HeaderIcon="{x:Bind CurrentOutput.FormFactor, Mode=OneWay, Converter={StaticResource FormFactorToImageIconConverter}}">
+						Description="{x:Bind ViewModel.CurrentOutput.DeviceName, Mode=OneWay}"
+						Header="{x:Bind ViewModel.CurrentOutput.Title, Mode=OneWay}"
+						HeaderIcon="{x:Bind ViewModel.CurrentOutput.FormFactor, Mode=OneWay, Converter={StaticResource FormFactorToImageIconConverter}}">
 						<dev:SettingsGroup.Items>
 							<dev:SettingsExpander
 								Margin="0,-2"
 								Header="  Volume"
-								Visibility="{x:Bind CurrentOutput.SupportPerChannelVolume, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+								Visibility="{x:Bind ViewModel.CurrentOutput.SupportsPerChannelVolume, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
 								<dev:SettingsExpander.Content>
 									<StackPanel Orientation="Horizontal" Spacing="8">
 										<Button
@@ -68,35 +69,35 @@
 											VerticalAlignment="Center"
 											Background="Transparent"
 											BorderThickness="0"
-											Click="Mute_Click"
-											DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
-											ToolTipService.ToolTip="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteToolTipConverter}}">
+											Command="{x:Bind ViewModel.ToggleMuteCommand}" CommandParameter="{Binding}"
+											DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
+											ToolTipService.ToolTip="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteToolTipConverter}}">
 											<Grid>
 												<FontIcon
 													Width="24"
 													FontSize="20"
 													Glyph="&#xE74F;"
-													Visibility="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
+													Visibility="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
 												<FontIcon
 													Width="24"
 													FontSize="20"
 													Glyph="&#xE995;"
-													Visibility="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
+													Visibility="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
 											</Grid>
 										</Button>
 										<TextBlock
 											Width="32"
 											VerticalAlignment="Center"
-											Text="{x:Bind CurrentOutput.Volume, Mode=OneWay}"
+											Text="{x:Bind ViewModel.CurrentOutput.Volume, Mode=OneWay}"
 											TextAlignment="Right" />
 										<Slider
 											MinWidth="200"
-											DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
+											DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
 											Maximum="100"
 											Minimum="0"
 											StepFrequency="1"
 											ValueChanged="Volume_ValueChanged"
-											Value="{x:Bind CurrentOutput.Volume, Mode=TwoWay}" />
+											Value="{x:Bind ViewModel.CurrentOutput.Volume, Mode=TwoWay}" />
 									</StackPanel>
 								</dev:SettingsExpander.Content>
 								<dev:SettingsExpander.Items>
@@ -105,16 +106,16 @@
 											<TextBlock
 												Width="32"
 												VerticalAlignment="Center"
-												Text="{x:Bind CurrentOutput.LeftVolume, Mode=OneWay}"
+												Text="{x:Bind ViewModel.CurrentOutput.LeftVolume, Mode=OneWay}"
 												TextAlignment="Right" />
 											<Slider
 												MinWidth="200"
-												DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
+												DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
 												Maximum="100"
 												Minimum="0"
 												StepFrequency="1"
 												ValueChanged="LeftVolume_ValueChanged"
-												Value="{x:Bind CurrentOutput.LeftVolume, Mode=TwoWay}" />
+												Value="{x:Bind ViewModel.CurrentOutput.LeftVolume, Mode=TwoWay}" />
 										</StackPanel>
 									</dev:SettingsCard>
 									<dev:SettingsCard Header="Right channel">
@@ -122,16 +123,16 @@
 											<TextBlock
 												Width="32"
 												VerticalAlignment="Center"
-												Text="{x:Bind CurrentOutput.RightVolume, Mode=OneWay}"
+												Text="{x:Bind ViewModel.CurrentOutput.RightVolume, Mode=OneWay}"
 												TextAlignment="Right" />
 											<Slider
 												MinWidth="200"
-												DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
+												DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
 												Maximum="100"
 												Minimum="0"
 												StepFrequency="1"
 												ValueChanged="RightVolume_ValueChanged"
-												Value="{x:Bind CurrentOutput.RightVolume, Mode=TwoWay}" />
+												Value="{x:Bind ViewModel.CurrentOutput.RightVolume, Mode=TwoWay}" />
 										</StackPanel>
 									</dev:SettingsCard>
 								</dev:SettingsExpander.Items>
@@ -139,7 +140,7 @@
 							<dev:SettingsCard
 								Margin="0,-1,0,0"
 								Header="Volume"
-								Visibility="{x:Bind CurrentOutput.SupportPerChannelVolume, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}">
+								Visibility="{x:Bind ViewModel.CurrentOutput.SupportsPerChannelVolume, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}">
 								<StackPanel Orientation="Horizontal" Spacing="8">
 									<Button
 										Width="32"
@@ -147,60 +148,72 @@
 										VerticalAlignment="Center"
 										Background="Transparent"
 										BorderThickness="0"
-										Click="Mute_Click"
-										DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
-										ToolTipService.ToolTip="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteToolTipConverter}}">
+										Command="{x:Bind ViewModel.ToggleMuteCommand}" CommandParameter="{Binding}"
+										DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
+										ToolTipService.ToolTip="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteToolTipConverter}}">
 										<Grid>
 											<FontIcon
 												Width="24"
 												FontSize="20"
 												Glyph="&#xE74F;"
-												Visibility="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
+												Visibility="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
 											<FontIcon
 												Width="24"
 												FontSize="20"
 												Glyph="&#xE995;"
-												Visibility="{x:Bind CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
+												Visibility="{x:Bind ViewModel.CurrentOutput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
 										</Grid>
 									</Button>
 									<TextBlock
 										Width="32"
 										VerticalAlignment="Center"
-										Text="{x:Bind CurrentOutput.Volume, Mode=OneWay}"
+										Text="{x:Bind ViewModel.CurrentOutput.Volume, Mode=OneWay}"
 										TextAlignment="Right" />
 									<Slider
 										MinWidth="200"
-										DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
+										DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
 										Maximum="100"
 										Minimum="0"
 										StepFrequency="1"
 										ValueChanged="Volume_ValueChanged"
-										Value="{x:Bind CurrentOutput.Volume, Mode=TwoWay}" />
+										Value="{x:Bind ViewModel.CurrentOutput.Volume, Mode=TwoWay}" />
 								</StackPanel>
 							</dev:SettingsCard>
 							<dev:SettingsCard Header="Format">
 								<uc:ComboBoxEx
-									DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
-									ItemsSource="{x:Bind CurrentOutput.AvailableFormats, Mode=OneWay}"
-									SelectedItem="{x:Bind CurrentOutput.SelectedFormat, Mode=TwoWay}"
-									SelectionChanged="Format_SelectionChanged" />
+									DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
+									ItemsSource="{x:Bind ViewModel.CurrentOutput.AvailableFormats, Mode=OneWay}"
+									SelectedItem="{x:Bind ViewModel.CurrentOutput.SelectedFormat, Mode=TwoWay}"
+									SelectionChanged="Format_SelectionChanged">
+									<uc:ComboBoxEx.ItemTemplate>
+										<DataTemplate x:DataType="sound:Format">
+											<TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" />
+										</DataTemplate>
+									</uc:ComboBoxEx.ItemTemplate>
+								</uc:ComboBoxEx>
 							</dev:SettingsCard>
 
 							<dev:SettingsCard Header="Buffer size">
 								<uc:ComboBoxEx
-									DataContext="{x:Bind CurrentOutput, Mode=OneWay}"
-									ItemsSource="{x:Bind CurrentOutput.BufferSizes, Mode=OneWay}"
-									SelectedItem="{x:Bind CurrentOutput.SelectedBufferSize, Mode=TwoWay}"
-									SelectionChanged="AudioEndpointBufferSize_SelectionChanged" />
+									DataContext="{x:Bind ViewModel.CurrentOutput, Mode=OneWay}"
+									ItemsSource="{x:Bind ViewModel.CurrentOutput.BufferSizes, Mode=OneWay}"
+									SelectedItem="{x:Bind ViewModel.CurrentOutput.SelectedBufferSize, Mode=TwoWay}"
+									SelectionChanged="AudioEndpointBufferSize_SelectionChanged">
+									<uc:ComboBoxEx.ItemTemplate>
+										<DataTemplate x:DataType="sound:BufferSize">
+											<TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" />
+										</DataTemplate>
+									</uc:ComboBoxEx.ItemTemplate>
+								</uc:ComboBoxEx>
 							</dev:SettingsCard>
 						</dev:SettingsGroup.Items>
 					</dev:SettingsGroup>
 				</dev:SimpleSettingsGroup>
-				<dev:SimpleSettingsGroup Header="Input" Visibility="{x:Bind HasInputDevice, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+				<dev:SimpleSettingsGroup Header="Input" Visibility="{x:Bind ViewModel.HasInputDevice, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
 					<dev:SettingsGroup
-						Description="{x:Bind CurrentInput.Description, Mode=OneWay}"
-						Header="{x:Bind CurrentInput.FriendlyName, Mode=OneWay}"
-						HeaderIcon="{x:Bind CurrentInput.FormFactor, Mode=OneWay, Converter={StaticResource FormFactorToImageIconConverter}}">
+						Description="{x:Bind ViewModel.CurrentInput.DeviceName, Mode=OneWay}"
+						Header="{x:Bind ViewModel.CurrentInput.Title, Mode=OneWay}"
+						HeaderIcon="{x:Bind ViewModel.CurrentInput.FormFactor, Mode=OneWay, Converter={StaticResource FormFactorToImageIconConverter}}">
 						<dev:SettingsGroup.Items>
 							<dev:SettingsCard Header="Input volume">
 								<StackPanel Orientation="Horizontal" Spacing="8">
@@ -210,54 +223,66 @@
 										VerticalAlignment="Center"
 										Background="Transparent"
 										BorderThickness="0"
-										Click="Mute_Click"
-										DataContext="{x:Bind CurrentInput, Mode=OneWay}"
-										ToolTipService.ToolTip="{x:Bind CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource MicMuteToolTipConverter}}">
+										Command="{x:Bind ViewModel.ToggleMuteCommand}" CommandParameter="{Binding}"
+										DataContext="{x:Bind ViewModel.CurrentInput, Mode=OneWay}"
+										ToolTipService.ToolTip="{x:Bind ViewModel.CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource MicMuteToolTipConverter}}">
 										<Grid>
 											<FontIcon
 												Width="24"
 												FontSize="20"
 												Glyph="&#xF781;"
-												Visibility="{x:Bind CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
+												Visibility="{x:Bind ViewModel.CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource MuteIconVisibilityConverter}}" />
 											<FontIcon
 												Width="24"
 												FontSize="20"
 												Glyph="&#xE720;"
-												Visibility="{x:Bind CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
+												Visibility="{x:Bind ViewModel.CurrentInput.IsMuted, Mode=OneWay, Converter={StaticResource ActiveIconVisibilityConverter}}" />
 										</Grid>
 									</Button>
 									<TextBlock
 										Width="32"
 										VerticalAlignment="Center"
-										Text="{x:Bind CurrentInput.Volume, Mode=OneWay}"
+										Text="{x:Bind ViewModel.CurrentInput.Volume, Mode=OneWay}"
 										TextAlignment="Right" />
 									<Slider
 										MinWidth="200"
-										DataContext="{x:Bind CurrentInput, Mode=OneWay}"
+										DataContext="{x:Bind ViewModel.CurrentInput, Mode=OneWay}"
 										Maximum="100"
 										Minimum="0"
 										StepFrequency="1"
 										ValueChanged="Volume_ValueChanged"
-										Value="{x:Bind CurrentInput.Volume, Mode=TwoWay}" />
+										Value="{x:Bind ViewModel.CurrentInput.Volume, Mode=TwoWay}" />
 								</StackPanel>
 							</dev:SettingsCard>
 
 							<dev:SettingsCard Header="Format">
 								<uc:ComboBoxEx
 									MinWidth="310"
-									DataContext="{x:Bind CurrentInput, Mode=OneWay}"
-									ItemsSource="{x:Bind CurrentInput.AvailableFormats, Mode=OneWay}"
-									SelectedItem="{x:Bind CurrentInput.SelectedFormat, Mode=TwoWay}"
-									SelectionChanged="Format_SelectionChanged" />
+									DataContext="{x:Bind ViewModel.CurrentInput, Mode=OneWay}"
+									ItemsSource="{x:Bind ViewModel.CurrentInput.AvailableFormats, Mode=OneWay}"
+									SelectedItem="{x:Bind ViewModel.CurrentInput.SelectedFormat, Mode=TwoWay}"
+									SelectionChanged="Format_SelectionChanged">
+									<uc:ComboBoxEx.ItemTemplate>
+										<DataTemplate x:DataType="sound:Format">
+											<TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" />
+										</DataTemplate>
+									</uc:ComboBoxEx.ItemTemplate>
+								</uc:ComboBoxEx>
 							</dev:SettingsCard>
 
 							<dev:SettingsCard Header="Buffer size">
 								<uc:ComboBoxEx
 									MinWidth="175"
-									DataContext="{x:Bind CurrentInput, Mode=OneWay}"
-									ItemsSource="{x:Bind CurrentInput.BufferSizes, Mode=OneWay}"
-									SelectedItem="{x:Bind CurrentInput.SelectedBufferSize, Mode=TwoWay}"
-									SelectionChanged="AudioEndpointBufferSize_SelectionChanged" />
+									DataContext="{x:Bind ViewModel.CurrentInput, Mode=OneWay}"
+									ItemsSource="{x:Bind ViewModel.CurrentInput.BufferSizes, Mode=OneWay}"
+									SelectedItem="{x:Bind ViewModel.CurrentInput.SelectedBufferSize, Mode=TwoWay}"
+									SelectionChanged="AudioEndpointBufferSize_SelectionChanged">
+									<uc:ComboBoxEx.ItemTemplate>
+										<DataTemplate x:DataType="sound:BufferSize">
+											<TextBlock Text="{x:Bind DisplayName, Mode=OneTime}" />
+										</DataTemplate>
+									</uc:ComboBoxEx.ItemTemplate>
+								</uc:ComboBoxEx>
 							</dev:SettingsCard>
 						</dev:SettingsGroup.Items>
 					</dev:SettingsGroup>

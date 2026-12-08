@@ -7,8 +7,8 @@
 	xmlns:converters="using:AutoOS.App.Converters"
 	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
 	xmlns:dev="using:DevWinUI"
-	xmlns:gpuModels="using:AutoOS.Core.Data.Models.GPU"
-	xmlns:local="using:AutoOS"
+	xmlns:gpuModels="using:AutoOS.App.Data.Models.GPU"
+	xmlns:local="using:AutoOS.App"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
 	xmlns:views="using:AutoOS.App.Views"
 	xmlns:wctconverters="using:CommunityToolkit.WinUI.Converters"
@@ -32,12 +32,12 @@
 				dev:PanelAttach.ChildrenTransitions="Default">
 				<ItemsRepeater x:Name="GpuRepeater" ItemsSource="{x:Bind GPUs, Mode=OneWay}">
 					<ItemsRepeater.ItemTemplate>
-						<DataTemplate x:DataType="gpuModels:GpuInfo">
+						<DataTemplate x:DataType="gpuModels:GpuState">
 							<dev:SettingsGroup
 								Margin="0,0,0,8"
-								Description="{x:Bind CurrentVersion, Converter={StaticResource CurrentVersionConverter}}"
-								Header="{x:Bind DeviceName}"
-								HeaderIcon="{x:Bind VendorId, Converter={StaticResource VendorIdToImageIconConverter}}">
+								Description="{x:Bind DriverVersion, Converter={StaticResource CurrentVersionConverter}}"
+								Header="{x:Bind Device.FriendlyName}"
+								HeaderIcon="{x:Bind Device.VendorId, Converter={StaticResource VendorIdToImageIconConverter}}">
 								<dev:SettingsGroup.Content>
 									<ToggleSwitch
 										IsOn="{x:Bind Install, Mode=TwoWay}"
@@ -48,23 +48,23 @@
 									<dev:SettingsCard
 										Description="Disabling Error Correction Code (ECC) can slightly increase memory performance and bandwidth but removes protection against silent data corruption and memory-related system crashes."
 										Header="Error Code Correction (ECC)"
-										Visibility="{x:Bind ECCSupport, Converter={StaticResource BoolToVisibilityConverter}}">
-										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind ECC, Mode=TwoWay}" />
+										Visibility="{x:Bind HasEccSupport, Converter={StaticResource BoolToVisibilityConverter}}">
+										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind Ecc, Mode=TwoWay}" />
 									</dev:SettingsCard>
 									<dev:SettingsCard
 										Description="Enabling GPU System Processor (GSP) Firmware offloads driver tasks from the CPU to the GPU System Processor (GSP) for lower latency but can cause driver / display issues that requires you to go into safe mode to disable it."
 										Header="GPU System Processor (GSP) Firmware"
-										Visibility="{x:Bind RTX, Converter={StaticResource BoolToVisibilityConverter}}">
+										Visibility="{x:Bind IsRtx, Converter={StaticResource BoolToVisibilityConverter}}">
 										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind GspFirmware, Mode=TwoWay}" />
 									</dev:SettingsCard>
 									<dev:SettingsCard
 										Description="Disabling High-Bandwidth Digital Content Protection (HDCP) breaks Netflix and other protected video streaming services."
 										Header="High-Bandwidth Digital Content Protection (HDCP)"
-										Visibility="{x:Bind NVIDIA, Converter={StaticResource BoolToVisibilityConverter}}">
-										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind HDCP, Mode=TwoWay}" />
+										Visibility="{x:Bind IsNvidia, Converter={StaticResource BoolToVisibilityConverter}}">
+										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind Hdcp, Mode=TwoWay}" />
 									</dev:SettingsCard>
 									<dev:SettingsCard Description="Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio prevents audio devices connected to the graphics card from showing up." Header="High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio">
-										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind HDMIDPAudio, Mode=TwoWay}" />
+										<ToggleSwitch DataContext="{x:Bind}" IsOn="{x:Bind HdmiDpAudio, Mode=TwoWay}" />
 									</dev:SettingsCard>
 								</dev:SettingsGroup.Items>
 							</dev:SettingsGroup>

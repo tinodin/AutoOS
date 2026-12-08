@@ -6,6 +6,7 @@ using AutoOS.App.Data.Enums;
 using AutoOS.App.Data.Enums.Power;
 using AutoOS.App.Data.Models.Power;
 using AutoOS.App.Extensions;
+using AutoOS.App.Helpers.StatusCenter;
 using AutoOS.App.Services;
 using AutoOS.App.ViewModels.Dialogs.Power;
 using AutoOS.Core.Data.Models.Power;
@@ -14,7 +15,7 @@ using Microsoft.Windows.Storage.Pickers;
 
 namespace AutoOS.App.ViewModels;
 
-public sealed partial class PowerPageViewModel(IPowerPlanService powerService, IDialogService dialogService, IStatusCenterService statusCenterService) : ObservableObject
+public sealed partial class PowerPageViewModel(IPowerPlanService powerService, IDialogService dialogService) : ObservableObject
 {
 	private readonly Stack<Dictionary<Setting, Value>> _undoStates = [];
 	private readonly Stack<Dictionary<Setting, Value>> _redoStates = [];
@@ -220,19 +221,19 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		}
 		while (Plans.Any(item => item.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)));
 
-		StatusCenterItem card = statusCenterService.Begin($"Duplicating \"{plan.Name}\" to \"{name}\"", "\uECCD");
+		StatusCenterItem card = StatusCenterHelper.AddCard_DuplicatePowerPlan(ReturnResult.InProgress, plan.Name, name);
 		try
 		{
 			Guid guid = powerService.DuplicatePowerPlan(plan.Guid, name, plan.Description);
 			SetPlans(await Task.Run(powerService.GetPowerPlans), guid);
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_DuplicatePowerPlan(ReturnResult.Success, plan.Name, name);
 		}
 		catch (Exception)
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to duplicate \"{plan.Name}\" to \"{name}\"");
-			return;
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_DuplicatePowerPlan(ReturnResult.Failed, plan.Name, name);
 		}
-
-		statusCenterService.Complete(card, ReturnResult.Success, $"Duplicated \"{plan.Name}\" to \"{name}\"");
 	}
 
 	[RelayCommand]
@@ -252,7 +253,7 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 			return;
 
 		string destinationName = Path.GetFileName(Path.GetDirectoryName(filePath) ?? filePath);
-		StatusCenterItem card = statusCenterService.Begin($"Exporting \"{plan.Name}\" to \"{destinationName}\"", "\uEDE1");
+		StatusCenterItem card = StatusCenterHelper.AddCard_ExportPowerPlan(ReturnResult.InProgress, plan.Name, destinationName, filePath);
 		int exitCode;
 		try
 		{
@@ -260,14 +261,13 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		}
 		catch (Exception)
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to export \"{plan.Name}\" to \"{destinationName}\"", $"Failed to export \"{plan.Name}\" to \"{filePath}\"");
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_ExportPowerPlan(ReturnResult.Failed, plan.Name, destinationName, filePath);
 			return;
 		}
 
-		if (exitCode == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, $"Exported \"{plan.Name}\" to \"{destinationName}\"", $"Exported \"{plan.Name}\" to \"{filePath}\"");
-		else
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to export \"{plan.Name}\" to \"{destinationName}\"", $"Failed to export \"{plan.Name}\" to \"{filePath}\"");
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_ExportPowerPlan(exitCode == 0 ? ReturnResult.Success : ReturnResult.Failed, plan.Name, destinationName, filePath);
 	}
 
 	[RelayCommand(CanExecute = nameof(CanDelete))]
@@ -281,20 +281,20 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 
 		int index = Plans.IndexOf(planToDelete);
 		Plan nextPlan = index > 0 ? Plans[index - 1] : Plans[index + 1];
-		StatusCenterItem card = statusCenterService.Begin($"Deleting \"{planToDelete.Name}\"", "\uE74D");
+		StatusCenterItem card = StatusCenterHelper.AddCard_DeletePowerPlan(ReturnResult.InProgress, planToDelete.Name);
 		try
 		{
 			powerService.SetActivePowerPlan(nextPlan.Guid);
 			powerService.DeletePowerPlan(planToDelete.Guid);
 			SetPlans(await Task.Run(powerService.GetPowerPlans), nextPlan.Guid);
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_DeletePowerPlan(ReturnResult.Success, planToDelete.Name);
 		}
 		catch (Exception)
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to delete \"{planToDelete.Name}\"");
-			return;
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_DeletePowerPlan(ReturnResult.Failed, planToDelete.Name);
 		}
-
-		statusCenterService.Complete(card, ReturnResult.Success, $"Deleted \"{planToDelete.Name}\"");
 	}
 
 	[RelayCommand(CanExecute = nameof(CanRestore))]
@@ -310,12 +310,8 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		if (filePaths.Count == 0)
 			return;
 
-		string beginText = filePaths.Count == 1 ? $"Importing \"{Path.GetFileName(filePaths[0])}\"" : $"Importing {filePaths.Count} power plans";
 		bool trackProgress = filePaths.Count > 1;
-		StatusCenterItem card = statusCenterService.Begin(beginText, "\uE8B5", trackProgress, filePaths.Count,
-			update: trackProgress
-				? (item, progress) => (beginText, string.Empty, $"{progress.ProcessedItemsCount}/{filePaths.Count} items processed")
-				: null);
+		StatusCenterItem card = StatusCenterHelper.AddCard_ImportPowerPlans(ReturnResult.InProgress, filePaths);
 
 		var resumeSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		if (trackProgress)
@@ -384,23 +380,21 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		}
 
 		string failedSubHeader = string.Join("; ", failedPaths.Select(path => $"\"{path}\""));
+		StatusCenterHelper.RemoveItem(card);
 		if (importedPlans.Count == 0)
 		{
-			string failedHeader = filePaths.Count == 1 ? $"Failed to import: \"{Path.GetFileName(filePaths[0])}\"" : $"Failed to import {filePaths.Count} power plans";
+			string failedHeader = filePaths.Count == 1 ? $"Failed to import: \"{Path.GetFileName(filePaths[0])}\"" : $"Failed to import {filePaths.Count} power plan{(filePaths.Count == 1 ? string.Empty : "s")}";
 			string failedDetail = filePaths.Count == 1 ? $"Failed to import \"{Path.GetFileName(failedPaths[0])}\" from \"{failedPaths[0]}\"" : $"Failed to import: {failedSubHeader}";
-			statusCenterService.Complete(card, ReturnResult.Failed, failedHeader, failedDetail);
+			StatusCenterHelper.AddCard(failedHeader, failedDetail, ReturnResult.Failed, "\uE8B5");
 			return;
 		}
 
 		string importedText = importedPlans.Count == 1 ? $"Imported \"{importedPlans[0].Plan.Name}\"" : $"Imported {importedPlans.Count} power plans";
 		string importedSubHeader = string.Join("; ", importedPlans.Select(item => $"\"{item.Plan.Name}\" from \"{item.Path}\""));
-		statusCenterService.Complete(card, ReturnResult.Success, importedText, importedSubHeader);
+		StatusCenterHelper.AddCard(importedText, importedSubHeader, ReturnResult.Success, "\uE8B5");
 
 		if (failedPaths.Count > 0)
-		{
-			string failedText = failedPaths.Count == 1 ? "1 power plan" : $"{failedPaths.Count} power plans";
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to import {failedText}", $"Failed to import: {failedSubHeader}");
-		}
+			StatusCenterHelper.AddCard($"Failed to import {failedPaths.Count} power plan{(failedPaths.Count == 1 ? string.Empty : "s")}", $"Failed to import: {failedSubHeader}", ReturnResult.Failed, "\uE8B5");
 	}
 
 	[RelayCommand]
@@ -433,18 +427,19 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		int changeCount = changes.Count;
 		string planName = ActivePlan.Name;
 		string changesText = changeCount == 1 ? "1 change" : $"{changeCount} changes";
-		StatusCenterItem card = statusCenterService.Begin($"Saving {changesText} to \"{planName}\"", "\uE74E");
+		StatusCenterItem card = StatusCenterHelper.AddCard_SaveChanges(ReturnResult.InProgress, $"{changesText} to \"{planName}\"");
 		try
 		{
 			powerService.SaveChanges(ActivePlan.Guid, changes);
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Success, $"{changesText} to \"{planName}\"");
 		}
 		catch (Exception)
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to save {changesText} to \"{planName}\"");
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Failed, $"{changesText} to \"{planName}\"");
 			return;
 		}
-
-		statusCenterService.Complete(card, ReturnResult.Success, $"Saved {changesText} to \"{planName}\"");
 		ResetHistory();
 		RefreshState();
 		SyncCompareAndChanges();
@@ -458,7 +453,7 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		if (await dialogService.ShowConfirmationDialogAsync("Restore default power plans", "Are you sure that you want to restore the default power plans?", "Yes", "No") != DialogResult.Primary)
 			return;
 
-		StatusCenterItem card = statusCenterService.Begin("Restoring default power plans", "\uE777");
+		StatusCenterItem card = StatusCenterHelper.AddCard_RestorePowerPlans(ReturnResult.InProgress);
 		try
 		{
 			await powerService.RestoreDefaultPowerPlansAsync();
@@ -466,14 +461,14 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 			Guid activeGuid = await Task.Run(powerService.GetActivePowerPlan);
 			SetPlans(await Task.Run(powerService.GetPowerPlans), activeGuid);
 			await ReloadActiveValuesAsync();
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_RestorePowerPlans(ReturnResult.Success);
 		}
 		catch (Exception)
 		{
-			statusCenterService.Complete(card, ReturnResult.Failed, "Failed to restore default power plans");
-			return;
+			StatusCenterHelper.RemoveItem(card);
+			StatusCenterHelper.AddCard_RestorePowerPlans(ReturnResult.Failed);
 		}
-
-		statusCenterService.Complete(card, ReturnResult.Success, "Restored default power plans");
 	}
 
 	[RelayCommand]
@@ -767,26 +762,26 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 		return true;
 	}
 
-	public static IReadOnlyList<(string Text, string Value)> GetContextFlyoutItems(Node node, string columnMappingName)
+	public static (string Text, string Value)[] GetContextFlyoutItems(Node node, string columnMappingName)
 	{
 		if (node.NodeKind == NodeKind.Root)
 		{
-			return Array.Empty<(string Text, string Value)>();
+			return [];
 		}
 		else if (node.NodeKind == NodeKind.Subgroup)
 		{
 			if (columnMappingName == nameof(Node.DisplayName))
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Subgroup", node.BaseDisplayName),
 					("Copy Description", node.Description),
 					("Copy GUID", node.Guid.ToString())
-				};
+				];
 			}
 			else
 			{
-				return Array.Empty<(string Text, string Value)>();
+				return [];
 			}
 		}
 		else if (node.NodeKind == NodeKind.Setting)
@@ -795,12 +790,12 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 
 			if (columnMappingName == nameof(Node.DisplayName))
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Setting", setting.Name),
 					("Copy Description", setting.Description),
 					("Copy GUID", setting.Guid.ToString())
-				};
+				];
 			}
 
 			(string displayValue, string description) = columnMappingName switch
@@ -818,31 +813,31 @@ public sealed partial class PowerPageViewModel(IPowerPlanService powerService, I
 
 			if (setting.Options.Count > 0)
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Value", displayValue),
 					("Copy Description", description)
-				};
+				];
 			}
 			else if (setting.Minimum.HasValue && setting.Maximum.HasValue && setting.Increment.HasValue)
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Value", displayValue),
 					("Copy Minimum", setting.Minimum.Value.ToString(CultureInfo.InvariantCulture)),
 					("Copy Maximum", setting.Maximum.Value.ToString(CultureInfo.InvariantCulture)),
 					("Copy Increment", setting.Increment.Value.ToString(CultureInfo.InvariantCulture)),
 					("Copy Unit", setting.Unit)
-				};
+				];
 			}
 			else
 			{
-				return Array.Empty<(string Text, string Value)>();
+				return [];
 			}
 		}
 		else
 		{
-			return Array.Empty<(string Text, string Value)>();
+			return [];
 		}
 	}
 

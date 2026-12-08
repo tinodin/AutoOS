@@ -1,5 +1,8 @@
 using System.Text.Json.Nodes;
+using AutoOS.App.Data.Models.GPU;
+using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.GPU;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.GPU;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -13,7 +16,7 @@ public sealed partial class GraphicsPage : Page
 {
 	private bool isInitializingOBSState = true;
 	private readonly ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
-	public ObservableCollection<GpuInfo> GPUs { get; } = [];
+	public ObservableCollection<GpuState> GPUs { get; } = [];
 	public GraphicsPage()
 	{
 		InitializeComponent();
@@ -33,24 +36,24 @@ public sealed partial class GraphicsPage : Page
 	private void GraphicsPage_Unloaded(object sender, RoutedEventArgs e)
 	{
 		var array = new JsonArray();
-		foreach (GpuInfo gpu in GPUs)
+		foreach (GpuState gpu in GPUs)
 		{
 			array.Add((JsonNode)new JsonObject
 			{
-				["Name"] = gpu.DeviceName,
-				["PnPDeviceId"] = gpu.PnPDeviceId,
-				["VendorId"] = gpu.VendorId,
-				["DeviceId"] = gpu.DeviceId,
+				["Name"] = gpu.Device.FriendlyName,
+				["PnPDeviceId"] = gpu.Device.InstanceId,
+				["VendorId"] = gpu.Device.VendorId,
+				["DeviceId"] = gpu.Device.DeviceId,
 				["Codename"] = gpu.Codename,
 				["Install"] = gpu.Install,
-				["IsInstalled"] = gpu.IsInstalled,
-				["RegistryPath"] = gpu.RegistryPath,
+				["IsInstalled"] = gpu.HasDriver,
+				["RegistryPath"] = gpu.Device.RegistryPath,
 				["Location"] = gpu.Location,
-				["ECC"] = gpu.ECC,
+				["ECC"] = gpu.Ecc,
 				["GspFirmware"] = gpu.GspFirmware,
-				["HDCP"] = gpu.HDCP,
-				["HDMIDPAudio"] = gpu.HDMIDPAudio,
-				["CurrentVersion"] = gpu.CurrentVersion
+				["HDCP"] = gpu.Hdcp,
+				["HDMIDPAudio"] = gpu.HdmiDpAudio,
+				["CurrentVersion"] = gpu.DriverVersion
 			});
 		}
 		localSettings.Values["GPUs"] = array.ToJsonString();
@@ -60,7 +63,7 @@ public sealed partial class GraphicsPage : Page
 	{
 		GPUs.Clear();
 
-		List<GpuInfo> savedGpus = [];
+		List<GpuSelection> savedGpus = [];
 
 		if (localSettings.Values.TryGetValue("GPUs", out object? savedObj))
 		{
@@ -75,22 +78,21 @@ public sealed partial class GraphicsPage : Page
 						if (obj == null)
 							continue;
 
-						savedGpus.Add(new GpuInfo
+						savedGpus.Add(new GpuSelection
 						{
-							DeviceName = obj["Name"]?.ToString() ?? string.Empty,
-							PnPDeviceId = obj["PnPDeviceId"]?.ToString() ?? string.Empty,
-							VendorId = obj["VendorId"]?.ToString() ?? string.Empty,
-							DeviceId = obj["DeviceId"]?.ToString() ?? string.Empty,
-							Codename = obj["Codename"]?.ToString() ?? string.Empty,
-							Install = obj["Install"]?.GetValue<bool>() ?? false,
-							IsInstalled = obj["IsInstalled"]?.GetValue<bool>() ?? false,
-							RegistryPath = obj["RegistryPath"]?.ToString() ?? string.Empty,
-							Location = obj["Location"]?.ToString() ?? string.Empty,
-							ECC = obj["ECC"]?.GetValue<bool>() ?? false,
-							GspFirmware = obj["GspFirmware"]?.GetValue<bool>() ?? false,
-							HDCP = obj["HDCP"]?.GetValue<bool>() ?? false,
-							HDMIDPAudio = obj["HDMIDPAudio"]?.GetValue<bool>() ?? false,
-							CurrentVersion = obj["CurrentVersion"]?.ToString() ?? string.Empty
+							Device = new Device
+							{
+								InstanceId = obj["PnPDeviceId"]?.ToString() ?? string.Empty,
+								VendorId = obj["VendorId"]?.ToString() ?? string.Empty,
+								DeviceId = obj["DeviceId"]?.ToString() ?? string.Empty
+							},
+							Gpu = new Gpu(
+								obj["Codename"]?.ToString() ?? string.Empty,
+								obj["ECC"]?.GetValue<bool>() ?? false,
+								obj["GspFirmware"]?.GetValue<bool>() ?? false,
+								obj["HDCP"]?.GetValue<bool>() ?? false,
+								obj["HDMIDPAudio"]?.GetValue<bool>() ?? false),
+							Install = obj["Install"]?.GetValue<bool>() ?? false
 						});
 					}
 				}
@@ -98,23 +100,26 @@ public sealed partial class GraphicsPage : Page
 			catch { }
 		}
 
-		List<GpuInfo> detectedGpus = GpuHelper.GetGPUs();
-		detectedGpus = [.. detectedGpus.OrderBy(g => g.Location)];
+		List<Device> detectedGpus = DevicesHelper.GetDevices(DeviceCategory.Gpu);
 
-		foreach (GpuInfo gpu in detectedGpus)
+		foreach (Device gpu in detectedGpus)
 		{
-			GpuInfo? saved = savedGpus?.FirstOrDefault(x => x.PnPDeviceId == gpu.PnPDeviceId);
+			Gpu details = GpuHelper.GetGpu(gpu);
+			GpuSelection? saved = savedGpus?.FirstOrDefault(x => x.Device.InstanceId == gpu.InstanceId);
 
 			if (saved != null)
 			{
-				gpu.Install = saved.Install;
-				gpu.ECC = saved.ECC;
-				gpu.GspFirmware = saved.GspFirmware;
-				gpu.HDCP = saved.HDCP;
-				gpu.HDMIDPAudio = saved.HDMIDPAudio;
+				details = details with
+				{
+					Codename = saved.Gpu.Codename,
+					Ecc = saved.Gpu.Ecc,
+					GspFirmware = saved.Gpu.GspFirmware,
+					Hdcp = saved.Gpu.Hdcp,
+					HdmiDpAudio = saved.Gpu.HdmiDpAudio
+				};
 			}
 
-			GPUs.Add(gpu);
+			GPUs.Add(new GpuState(gpu, details) { Install = saved?.Install ?? true });
 		}
 	}
 

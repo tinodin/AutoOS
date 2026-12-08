@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AutoOS.Core.Common;
 using AutoOS.Core.Helpers.Logging;
 using DevWinUI;
@@ -30,15 +31,52 @@ public static partial class DownloadHelper
 
 	public static async Task DownloadGitHubReleaseAssetAsync(string repository, string path, Func<string, bool> assetNameMatcher, string? file = null, bool includePrerelease = false, IStatusReporter? reporter = null)
 	{
-		using var document = JsonDocument.Parse(await httpClient.GetStringAsync($"https://api.github.com/repos/{repository}/releases"));
-		JsonElement release = document.RootElement.EnumerateArray().First(r =>
+		using var document = JsonDocument.Parse(await httpClient.GetStringAsync($"https://api.github.com/repos/{repository}/releases?per_page=100"));
+		JsonElement release = document.RootElement.EnumerateArray().FirstOrDefault(r =>
 			(includePrerelease || !r.GetProperty("prerelease").GetBoolean()) &&
 			r.GetProperty("assets").EnumerateArray().Any(a => assetNameMatcher(a.GetProperty("name").GetString() ?? string.Empty)));
+
+		if (release.ValueKind == JsonValueKind.Undefined)
+			throw new InvalidOperationException($"No release asset found for {repository}");
+
 		JsonElement asset = release.GetProperty("assets").EnumerateArray().First(a => assetNameMatcher(a.GetProperty("name").GetString() ?? string.Empty));
 		string url = asset.GetProperty("browser_download_url").GetString() ?? string.Empty;
 		string? sha256 = asset.TryGetProperty("digest", out JsonElement digestElement) && digestElement.GetString() is { } digest && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest["sha256:".Length..] : null;
 
 		await Download(url, path, file, reporter, sha256);
+	}
+
+	[GeneratedRegex("\"name\":\"([^\"]+)\"")]
+	private static partial Regex JsonNameRegex();
+
+	[GeneratedRegex(@"InstallerUrl:\s*(\S+)")]
+	private static partial Regex InstallerUrlRegex();
+
+	[GeneratedRegex(@"InstallerSha256:\s*(\S+)")]
+	private static partial Regex InstallerSha256Regex();
+
+	public static async Task<List<string>> GetWingetManifestVersionsAsync(string manifestPath)
+	{
+		string html = await GetStringAsync($"https://github.com/microsoft/winget-pkgs/tree/master/manifests/{manifestPath}");
+		return [.. JsonNameRegex().Matches(html).Select(match => match.Groups[1].Value).Distinct()];
+	}
+
+	public static async Task<string> GetLatestWingetVersionAsync(string manifestPath)
+	{
+		string? version = (await GetWingetManifestVersionsAsync(manifestPath))
+			.Where(name => Version.TryParse(name, out _))
+			.MaxBy(name => Version.Parse(name));
+
+		return version ?? throw new InvalidOperationException($"No winget manifest versions found for {manifestPath}");
+	}
+
+	public static async Task DownloadWingetInstallerAsync(string manifestPath, string version, string path, string file, IStatusReporter? reporter = null)
+	{
+		string[] segments = manifestPath.Split('/');
+		string yaml = await GetStringAsync($"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/{manifestPath}/{version}/{segments[^2]}.{segments[^1]}.installer.yaml");
+		Match urlMatch = InstallerUrlRegex().Match(yaml);
+		Match sha256Match = InstallerSha256Regex().Match(yaml);
+		await Download(urlMatch.Groups[1].Value, path, file, reporter, sha256Match.Success ? sha256Match.Groups[1].Value : null);
 	}
 
 	public static string? GetSha256Hash(string checksums, string fileName)
@@ -63,7 +101,7 @@ public static partial class DownloadHelper
 
 	private static async Task<bool> VerifyHashAsync(string path, string sha256)
 	{
-		await using FileStream stream = File.OpenRead(path);
+		await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 		byte[] actual = await SHA256.HashDataAsync(stream);
 		return actual.AsSpan().SequenceEqual(Convert.FromHexString(sha256));
 	}
@@ -141,6 +179,9 @@ public static partial class DownloadHelper
 				}
 			};
 
+			if (url.Contains("download.blender.org", StringComparison.OrdinalIgnoreCase))
+				config.ParallelDownload = false;
+
 			if (url.Contains("www2.ati.com", StringComparison.OrdinalIgnoreCase))
 			{
 				config.RequestConfiguration = new RequestConfiguration
@@ -162,7 +203,7 @@ public static partial class DownloadHelper
 				.WithFileName(file)
 				.WithConfiguration(config);
 
-			IDownload download = downloadBuilder.Build();
+			using IDownload download = downloadBuilder.Build();
 			long fileBytesDownloaded = 0;
 			long fileTotalBytes = 0;
 			Exception? downloaderError = null;
@@ -173,7 +214,8 @@ public static partial class DownloadHelper
 				double singleTotalSizeMB = 0;
 				download.DownloadProgressChanged += (sender, e) =>
 				{
-					if ((DateTime.Now - lastLoggedTime).TotalMilliseconds < 100) return;
+					if ((DateTime.Now - lastLoggedTime).TotalMilliseconds < 100)
+						return;
 					lastLoggedTime = DateTime.Now;
 
 					lastSpeedMB = e.BytesPerSecondSpeed / (1024.0 * 1024.0);
@@ -200,7 +242,8 @@ public static partial class DownloadHelper
 			{
 				download.DownloadProgressChanged += (sender, e) =>
 				{
-					if ((DateTime.Now - lastLoggedTime).TotalMilliseconds < 100) return;
+					if ((DateTime.Now - lastLoggedTime).TotalMilliseconds < 100)
+						return;
 					lastLoggedTime = DateTime.Now;
 
 					fileBytesDownloaded = e.ReceivedBytesSize;
@@ -230,14 +273,17 @@ public static partial class DownloadHelper
 
 			if (urlList.Count == 1)
 			{
-				string? singleFileName = download.Package?.FileName ?? (!string.IsNullOrEmpty(file) ? Path.Combine(path, file) : null);
-				if (!File.Exists(singleFileName))
+				string singleFileName = download.Package?.FileName ?? (!string.IsNullOrEmpty(file) ? Path.Combine(path, file) : destination);
+				long downloadedSize = File.Exists(singleFileName) ? new FileInfo(singleFileName).Length : -1;
+				if (downloaderError != null || downloadedSize < 0 || (totalBytes > 0 && downloadedSize != totalBytes))
 				{
 					var errorDetails = new StringBuilder();
 					DownloadPackage? package = download.Package;
 
 					errorDetails.AppendLine($"Primary download failed for: {url}");
 					errorDetails.AppendLine($"Package: Status={package?.Status}, SaveComplete={package?.IsSaveComplete}, FileName={package?.FileName}");
+					if (totalBytes > 0)
+						errorDetails.AppendLine($"Expected size: {totalBytes} bytes, downloaded: {downloadedSize} bytes");
 					if (downloaderError != null)
 						errorDetails.AppendLine($"Downloader error: {downloaderError.GetType().Name}: {downloaderError.Message}");
 					files = Directory.Exists(path) ? Directory.GetFiles(path, "*", SearchOption.TopDirectoryOnly) : [];
@@ -255,9 +301,15 @@ public static partial class DownloadHelper
 						}
 						using HttpResponseMessage response = await httpClient.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead);
 						statusCode = response.StatusCode;
-						try { contentLength = response.Content.Headers.ContentLength?.ToString() ?? ""; } catch { }
-						try { acceptRanges = response.Headers.AcceptRanges.FirstOrDefault() ?? ""; } catch { }
-						try { contentRange = response.Content.Headers.ContentRange?.ToString() ?? ""; } catch { }
+						try
+						{ contentLength = response.Content.Headers.ContentLength?.ToString() ?? ""; }
+						catch { }
+						try
+						{ acceptRanges = response.Headers.AcceptRanges.FirstOrDefault() ?? ""; }
+						catch { }
+						try
+						{ contentRange = response.Content.Headers.ContentRange?.ToString() ?? ""; }
+						catch { }
 					}
 					catch { }
 					errorDetails.AppendLine(statusCode.HasValue ? $"HTTP Status Code: {(int)statusCode.Value} ({statusCode.Value})" : "HTTP status unknown");
@@ -266,61 +318,74 @@ public static partial class DownloadHelper
 					Exception? fallbackError = null;
 					DateTime httpClientStartTime = DateTime.Now;
 					DateTime httpClientEndTime = DateTime.Now;
-					if (statusCode.HasValue && (int)statusCode.Value >= 200 && (int)statusCode.Value <= 299)
+					if (!statusCode.HasValue || (int)statusCode.Value is >= 200 and <= 299)
 					{
-						try
+						for (int attempt = 0; attempt < 2; attempt++)
 						{
-							using var request = new HttpRequestMessage(HttpMethod.Get, url);
-							if (config.RequestConfiguration?.Headers != null)
+							try
 							{
-								foreach (string headerName in config.RequestConfiguration.Headers.AllKeys)
-									request.Headers.TryAddWithoutValidation(headerName, config.RequestConfiguration.Headers[headerName]);
-							}
-							using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-							if (response.IsSuccessStatusCode)
-							{
-								try { contentLength = response.Content.Headers.ContentLength?.ToString() ?? ""; } catch { }
-								try { acceptRanges = response.Headers.AcceptRanges.FirstOrDefault() ?? ""; } catch { }
-								try { contentRange = response.Content.Headers.ContentRange?.ToString() ?? ""; } catch { }
-
-								Directory.CreateDirectory(Path.GetDirectoryName(singleFileName)!);
-								using Stream contentStream = await response.Content.ReadAsStreamAsync();
-								using var fileStream = new FileStream(singleFileName!, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-
-								totalBytes = response.Content.Headers.ContentLength ?? -1L;
-								double clientTotalSizeMB = totalBytes / (1024.0 * 1024.0);
-								byte[] buffer = new byte[81920];
-								int bytesRead;
-								long totalRead = 0;
-								DateTime clientLastLoggedTime = DateTime.MinValue;
-
-								while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+								using var request = new HttpRequestMessage(HttpMethod.Get, url);
+								if (config.RequestConfiguration?.Headers != null)
 								{
-									await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
-									totalRead += bytesRead;
+									foreach (string headerName in config.RequestConfiguration.Headers.AllKeys)
+										request.Headers.TryAddWithoutValidation(headerName, config.RequestConfiguration.Headers[headerName]);
+								}
+								using HttpResponseMessage response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+								if (response.IsSuccessStatusCode)
+								{
+									try
+									{ contentLength = response.Content.Headers.ContentLength?.ToString() ?? ""; }
+									catch { }
+									try
+									{ acceptRanges = response.Headers.AcceptRanges.FirstOrDefault() ?? ""; }
+									catch { }
+									try
+									{ contentRange = response.Content.Headers.ContentRange?.ToString() ?? ""; }
+									catch { }
 
-									if ((DateTime.Now - clientLastLoggedTime).TotalMilliseconds >= 100)
+									Directory.CreateDirectory(Path.GetDirectoryName(singleFileName)!);
+									using Stream contentStream = await response.Content.ReadAsStreamAsync();
+									using var fileStream = new FileStream(singleFileName!, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
+
+									totalBytes = response.Content.Headers.ContentLength ?? -1L;
+									double clientTotalSizeMB = totalBytes / (1024.0 * 1024.0);
+									byte[] buffer = new byte[81920];
+									int bytesRead;
+									long totalRead = 0;
+									DateTime clientLastLoggedTime = DateTime.MinValue;
+
+									while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
 									{
-										clientLastLoggedTime = DateTime.Now;
-										double elapsedSeconds = (DateTime.Now - startTime).TotalSeconds;
-										double speedMB = elapsedSeconds > 0 ? (totalRead / (1024.0 * 1024.0)) / elapsedSeconds : 0;
-										double receivedMB = totalRead / (1024.0 * 1024.0);
-										double percentage = totalBytes > 0 ? (double)totalRead / totalBytes * 100.0 : 0;
-										reporter?.Report(totalBytes > 0 ? $"{speedMB:F1} MB/s - {receivedMB:F2} MB of {clientTotalSizeMB:F2} MB" : $"{speedMB:F1} MB/s - {receivedMB:F2} MB", percentage, false);
+										await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead));
+										totalRead += bytesRead;
+
+										if ((DateTime.Now - clientLastLoggedTime).TotalMilliseconds >= 100)
+										{
+											clientLastLoggedTime = DateTime.Now;
+											double elapsedSeconds = (DateTime.Now - startTime).TotalSeconds;
+											double speedMB = elapsedSeconds > 0 ? (totalRead / (1024.0 * 1024.0)) / elapsedSeconds : 0;
+											double receivedMB = totalRead / (1024.0 * 1024.0);
+											double percentage = totalBytes > 0 ? (double)totalRead / totalBytes * 100.0 : 0;
+											reporter?.Report(totalBytes > 0 ? $"{speedMB:F1} MB/s - {receivedMB:F2} MB of {clientTotalSizeMB:F2} MB" : $"{speedMB:F1} MB/s - {receivedMB:F2} MB", percentage, false);
+										}
 									}
+
+									await fileStream.FlushAsync();
+									httpClientEndTime = DateTime.Now;
 								}
 
-								await fileStream.FlushAsync();
-								httpClientEndTime = DateTime.Now;
+								break;
 							}
-						}
-						catch (Exception ex)
-						{
-							fallbackError = ex;
+							catch (Exception ex)
+							{
+								fallbackError = ex;
+								if (attempt == 0)
+									await Task.Delay(2000);
+							}
 						}
 					}
 
-					if (File.Exists(singleFileName) && new FileInfo(singleFileName).Length != 0)
+					if (File.Exists(singleFileName) && new FileInfo(singleFileName).Length != 0 && (totalBytes <= 0 || new FileInfo(singleFileName).Length == totalBytes))
 					{
 						errorDetails.AppendLine("Fallback download succeeded");
 						TimeSpan downloaderTime = downloaderEndTime - downloaderStartTime;
@@ -333,10 +398,10 @@ public static partial class DownloadHelper
 					{
 						if (fallbackError != null)
 							errorDetails.AppendLine($"Fallback download error: {fallbackError.GetType().Name}: {fallbackError.Message}");
-						else if (statusCode.HasValue && (int)statusCode.Value >= 200 && (int)statusCode.Value <= 299)
+						else if (!statusCode.HasValue || (int)statusCode.Value is >= 200 and <= 299)
 							errorDetails.AppendLine("Fallback download completed but file still not found");
 						else
-							errorDetails.AppendLine("Fallback download not attempted (non-success HTTP status or unknown)");
+							errorDetails.AppendLine($"Fallback download not attempted (HTTP {(int)statusCode.Value})");
 
 						throw new FileNotFoundException(errorDetails.ToString(), singleFileName!, downloaderError);
 					}
@@ -355,7 +420,7 @@ public static partial class DownloadHelper
 
 		if (hashes != null)
 		{
-			List<string?> hashList = hashes.ToList();
+			var hashList = hashes.ToList();
 			for (int i = 0; i < urlList.Count && i < hashList.Count; i++)
 			{
 				string? sha256 = hashList[i];

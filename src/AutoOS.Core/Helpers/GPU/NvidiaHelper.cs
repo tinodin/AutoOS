@@ -4,11 +4,14 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Text.Json;
 using AutoOS.Core.Common;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Data.Models.GPU;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
-using AutoOS.Core.Data.Models.GPU;
 using AutoOS.Core.Helpers.Processes;
 using AutoOS.Core.Helpers.Registry;
+using AutoOS.Core.Helpers.Sound;
 using AutoOS.Core.Helpers.Store;
 using DevWinUI;
 using Microsoft.Win32;
@@ -36,9 +39,17 @@ public static partial class NvidiaHelper
 		}
 	};
 
-	public static async Task<(string newestVersion, string newestDownloadUrl)> CheckUpdate(GpuInfo gpu)
+	internal static (bool Ecc, bool GspFirmware, bool Hdcp) GetSettings(string registryPath) => (
+		Microsoft.Win32.Registry.GetValue(registryPath, "RMEnableL1ECC", null) is not int eccValue || eccValue == 1,
+		Microsoft.Win32.Registry.GetValue(registryPath, "EnableGpuFirmware", null) is int firmwareValue && firmwareValue == 1,
+		Microsoft.Win32.Registry.GetValue(registryPath, "RMHdcpKeyglobZero", null) is int intValue && intValue == 0
+	);
+
+	private static bool SupportsEcc(Device device) => device.FriendlyName.Contains("RTX 3090") || device.FriendlyName.Contains("RTX 3090 Ti") || device.FriendlyName.Contains("RTX 4090");
+
+	public static async Task<(string newestVersion, string newestDownloadUrl)> CheckUpdate(Device device)
 	{
-		string deviceName = gpu.DeviceName;
+		string deviceName = device.FriendlyName;
 		string? gpuId = string.Empty;
 		string newestVersion = string.Empty;
 		string newestDownloadUrl = string.Empty;
@@ -129,7 +140,7 @@ public static partial class NvidiaHelper
 			}
 		}
 
-		string setupCfgPath = Path.Combine(Path.Combine(Path.GetTempPath(), "NVIDIA", "driver"), "setup.cfg");
+		string setupCfgPath = Path.Combine(Path.GetTempPath(), "NVIDIA", "driver", "setup.cfg");
 
 		if (File.Exists(setupCfgPath))
 		{
@@ -139,7 +150,7 @@ public static partial class NvidiaHelper
 			await File.WriteAllLinesAsync(setupCfgPath, newLines);
 		}
 
-		string presentationsCfgPath = Path.Combine(Path.Combine(Path.GetTempPath(), "NVIDIA", "driver"), "NVI2", "presentations.cfg");
+		string presentationsCfgPath = Path.Combine(Path.GetTempPath(), "NVIDIA", "driver", "NVI2", "presentations.cfg");
 
 		if (File.Exists(presentationsCfgPath))
 		{
@@ -161,7 +172,7 @@ public static partial class NvidiaHelper
 		}
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(GpuInfo gpu, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(Device device, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
 	{
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
@@ -175,17 +186,16 @@ public static partial class NvidiaHelper
 			($@"Stripping NVIDIA driver {newestVersion}", async () => await NvidiaHelper.StripDriver(), null),
 
 			// update/install nvidia driver
-			(gpu.IsInstalled ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "NVIDIA", "driver", "setup.exe"), Arguments = $"/s{(gpu.IsInstalled ? " /clean" : "")}", CreateNoWindow = true })!.WaitForExitAsync(), null),
-			(gpu.IsInstalled ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
-			(gpu.IsInstalled ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => GpuHelper.RefreshGpu(gpu), null),
-			(gpu.IsInstalled ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
+			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "NVIDIA", "driver", "setup.exe"), Arguments = $"/s{(device.HasDriver ? " /clean" : "")}", CreateNoWindow = true })!.WaitForExitAsync(), null),
+			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
+			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
 			("Cleaning up NVIDIA files", async () => { string path = Path.Combine(Path.GetTempPath(), "NVIDIA"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
 		};
 
 		return actions;
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(GpuInfo gpu, string newestVersion)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(Device device, Gpu gpu, string newestVersion)
 	{
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
@@ -210,240 +220,240 @@ public static partial class NvidiaHelper
 			("Configuring PhysX to use GPU", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\nvlddmkm\Global\NVTweak", "NvCplPhysxAuto", 0, RegistryValueKind.DWord), null),
 
 			// use nvidia settings for edge enhancements
-			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Edge_Enhance", 2147483649, RegistryValueKind.DWord), null),
 
 			// set edge enhancements to 0
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_VAL_Edge_Enhance", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Edge enhancements"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XALG_Edge_Enhance", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
 
 			// use nvidia settings for noise reduction
-			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""Use the NVIDIA setting""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Noise_Reduce", 2147483649, RegistryValueKind.DWord), null),
 
 			// set noise reduction to 0
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_VAL_Noise_Reduce", 0, RegistryValueKind.DWord), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Noise reduction"" to ""0%""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XALG_Noise_Reduce", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
 
 			// disable use inverse telecine
-			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Disabling ""Use inverse incline""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XALG_Cadence", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
 
 			// use nvidia settings for video color settings
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
-			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Contrast", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_G", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_R", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_RGB_Gamma_B", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Hue", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Saturation", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Brightness", 2147483649, RegistryValueKind.DWord), null),
+			(@"Setting ""How do you make color adjustments?"" to ""With the NVIDIA settings""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XEN_Color_Range", 2147483649, RegistryValueKind.DWord), null),
 
 			// set "dynamic range" to "full (0-255)"
-			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP0_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP1_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP2_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP3_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
-			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "_User_SUB0_DFP4_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP0_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP1_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP2_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP3_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
+			(@"Setting ""Dynamic range"" to ""Full (0-255)""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "_User_SUB0_DFP4_XALG_Color_Range", new byte[] { 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary), null),
 
 			// configure color settings
 			("Configuring color settings", async () => { foreach (string key in Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\nvlddmkm\State\DisplayDatabase")?.GetSubKeyNames() ?? []) RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, $@"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\nvlddmkm\State\DisplayDatabase\{key}", "ColorformatConfig", new byte[] { 0xDB, 0x02, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x03, 0x01, 0x00, 0x00 }, RegistryValueKind.Binary); }, null),
 
 			// rmpowerfeature
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmPowerFeature", 1413829989, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmPowerFeature", 1413829989, RegistryValueKind.DWord), null),
 				
 			// rmpowerfeature2
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmPowerFeature2", 89478485, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmPowerFeature2", 89478485, RegistryValueKind.DWord), null),
 
 			// enable d3 pc latency
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "D3PCLatency", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "D3PCLatency", 1, RegistryValueKind.DWord), null),
 				
 			// enableperformancemode
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnablePerformanceMode", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnablePerformanceMode", 1, RegistryValueKind.DWord), null),
 
 			// disable runtime power management
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableRuntimePowerManagement", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableRuntimePowerManagement", 0, RegistryValueKind.DWord), null),
 
 			// rmelcg
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMElcg", 1431655764, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMElcg", 1431655764, RegistryValueKind.DWord), null),
 
 			// disable gc6
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMGC6Feature", 699050, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMGC6Feature", 699050, RegistryValueKind.DWord), null),
 
 			// disable all latency optimizations for gc6
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMGC6Parameters", 55, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMGC6Parameters", 55, RegistryValueKind.DWord), null),
 
 			// rmgcofffeature
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMGCOffFeature", 2, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMGCOffFeature", 2, RegistryValueKind.DWord), null),
 
 			// disable all gc5 idle features
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDidleFeatureGC5", 44731050, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDidleFeatureGC5", 44731050, RegistryValueKind.DWord), null),
 
 			// disable d3 related features
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMD3Feature", 2, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMD3Feature", 2, RegistryValueKind.DWord), null),
 
 			// disable slowdowns
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMClkSlowDown", 67108864, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmOverrideIdleSlowdownSettings", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMClkSlowDown", 67108864, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmOverrideIdleSlowdownSettings", 0, RegistryValueKind.DWord), null),
 
 			// disable lowering mclk
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmOptp2LowerMclk", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmOptp2LowerMclk", 0, RegistryValueKind.DWord), null),
 
 			// disable the power-off-dram-pll-when-unused feature
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmClkPowerOffDramPllWhenUnused", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmClkPowerOffDramPllWhenUnused", 0, RegistryValueKind.DWord), null),
 
 			// configure low power features
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMLpwrArch", 349525, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMLpwrEiClient", 5, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrCtrlGrRgParameters", 89478485, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrCtrlMsDifrCgParameters", 1365, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrCtrlMsDifrSwAsrParameters", 5461, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrCtrlMsLtcParameters", 5, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrGrPgSwFilterFunction", 0, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmLpwrCacheStatsOnD3", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMLpwrArch", 349525, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMLpwrEiClient", 5, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrCtrlGrRgParameters", 89478485, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrCtrlMsDifrCgParameters", 1365, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrCtrlMsDifrSwAsrParameters", 5461, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrCtrlMsLtcParameters", 5, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrGrPgSwFilterFunction", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmLpwrCacheStatsOnD3", 0, RegistryValueKind.DWord), null),
 
 			// keep mscg enabled from rm side
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmDwbMscg", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmDwbMscg", 1, RegistryValueKind.DWord), null),
 
 			// disable slides mclk
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "SlideMCLK", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "SlideMCLK", 0, RegistryValueKind.DWord), null),
 
 			// disable aspm
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMEnableASPMAtLoad", 0, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableGpuASPMFlags", 3, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMEnableASPMAtLoad", 0, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableGpuASPMFlags", 3, RegistryValueKind.DWord), null),
 				
 			// disable optimal power for padlink pll
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableOptimalPowerForPadlinkPll", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableOptimalPowerForPadlinkPll", 1, RegistryValueKind.DWord), null),
 
 			// disable rtd3 d3hot
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMForceRtd3D3Hot", 2, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMForceRtd3D3Hot", 2, RegistryValueKind.DWord), null),
 
 			// force never power off the mios
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmMIONoPowerOff", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmMIONoPowerOff", 1, RegistryValueKind.DWord), null),
 
 			// enable war
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RM2644249", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RM2644249", 1, RegistryValueKind.DWord), null),
 
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RM303107", 16, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RM303107", 16, RegistryValueKind.DWord), null),
 
 			// disable clkreq and deep l1
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RM2779240", 5, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RM2779240", 5, RegistryValueKind.DWord), null),
 
 			// enable opsb feature
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RM580312", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RM580312", 1, RegistryValueKind.DWord), null),
 
 			// rmbug2519005war
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMBug2519005War", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMBug2519005War", 1, RegistryValueKind.DWord), null),
 				
 			// rmceelcgwar1895530
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmCeElcgWar1895530", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmCeElcgWar1895530", 1, RegistryValueKind.DWord), null),
 				
 			// rmwar1760398
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmWar1760398", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmWar1760398", 1, RegistryValueKind.DWord), null),
 
 			// disable opsb (optional power saving bundle)
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMOPSB", 10914, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMOPSB", 10914, RegistryValueKind.DWord), null),
 				
 			// disable bbx inform
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmDisableInforomBBX", 15, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmDisableInforomBBX", 15, RegistryValueKind.DWord), null),
 
 			// configure paging features
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmPgCtrlParameters", 1431655765, RegistryValueKind.DWord), null),
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmPgCtrlGrParameters", 1431655765, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmPgCtrlParameters", 1431655765, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmPgCtrlGrParameters", 1431655765, RegistryValueKind.DWord), null),
 
 			// disable lpwr fsms on init
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMElpgStateOnInit", 3, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMElpgStateOnInit", 3, RegistryValueKind.DWord), null),
 
 			// disable 10 types of acpi calls from the resource manager to the sbios
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmDisableACPI", 1023, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmDisableACPI", 1023, RegistryValueKind.DWord), null),
 
 			// disable post l2 compression
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisablePostL2Compression", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisablePostL2Compression", 1, RegistryValueKind.DWord), null),
 
 			// disable non-contiguous allocation
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableNoncontigAlloc", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableNoncontigAlloc", 1, RegistryValueKind.DWord), null),
 				
 			// configure bandwidth feature
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMBandwidthFeature", 1896072192, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMBandwidthFeature", 1896072192, RegistryValueKind.DWord), null),
 
 			// disable mempool compression
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMBandwidthFeature2", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMBandwidthFeature2", 1, RegistryValueKind.DWord), null),
 
 			// prefer system memory contiguous
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "PreferSystemMemoryContiguous", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "PreferSystemMemoryContiguous", 1, RegistryValueKind.DWord), null),
 				
 			// disable edc replay
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableEDC", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableEDC", 1, RegistryValueKind.DWord), null),
 				
 			// disable illegal compstat access
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableIntrIllegalCompstatAccess", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableIntrIllegalCompstatAccess", 1, RegistryValueKind.DWord), null),
 
 			// disable lrc coalescing
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMDisableLRCCoalescing", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMDisableLRCCoalescing", 1, RegistryValueKind.DWord), null),
 
 			// disables hw fault buffers on pascal+ chips
-			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmDisableHwFaultBuffer", 1, RegistryValueKind.DWord), null),
+			("Configuring Miscellaneous NVIDIA Settings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmDisableHwFaultBuffer", 1, RegistryValueKind.DWord), null),
 
 			// force "hardware composed: independent flip"
-			(@"Forcing ""Hardware Composed: Independent Flip""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "enableRS2FlipCollapse", 1, RegistryValueKind.DWord), null),
-			(@"Forcing ""Hardware Composed: Independent Flip""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "enableRS2ImmediateFlipCompletionReporting", 1, RegistryValueKind.DWord), null),
+			(@"Forcing ""Hardware Composed: Independent Flip""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "enableRS2FlipCollapse", 1, RegistryValueKind.DWord), null),
+			(@"Forcing ""Hardware Composed: Independent Flip""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "enableRS2ImmediateFlipCompletionReporting", 1, RegistryValueKind.DWord), null),
 
 			// disable display power savings
 			("Disabling Display Power Savings", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\nvlddmkm\Global\NVTweak", "DisplayPowerSaving", 0, RegistryValueKind.DWord), null),
@@ -474,22 +484,22 @@ public static partial class NvidiaHelper
 			("Disabling logging", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\nvlddmkm\Parameters", "LogErrorEntries", 0, RegistryValueKind.DWord), null),
 
 			// disable error code correction (ecc)
-			("Disabling Error Code Correction (ECC)", async () => await RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, new ProcessStartInfo { FileName = "nvidia-smi.exe", Arguments = "-e 0", CreateNoWindow = true }), () => gpu.ECCSupport && gpu.ECC == false),
-			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMEnableL1ECC", 0, RegistryValueKind.DWord), () => gpu.ECCSupport && gpu.ECC == false),
-			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMEnableSMECC", 0, RegistryValueKind.DWord), () => gpu.ECCSupport && gpu.ECC == false),
-			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMEnableSHMECC", 0, RegistryValueKind.DWord), () => gpu.ECCSupport && gpu.ECC == false),
-			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMAssertOnEccErrors", 0, RegistryValueKind.DWord), () => gpu.ECCSupport && gpu.ECC == false),
+			("Disabling Error Code Correction (ECC)", async () => await RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, new ProcessStartInfo { FileName = "nvidia-smi.exe", Arguments = "-e 0", CreateNoWindow = true }), () => SupportsEcc(device) && gpu.Ecc == false),
+			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMEnableL1ECC", 0, RegistryValueKind.DWord), () => SupportsEcc(device) && gpu.Ecc == false),
+			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMEnableSMECC", 0, RegistryValueKind.DWord), () => SupportsEcc(device) && gpu.Ecc == false),
+			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMEnableSHMECC", 0, RegistryValueKind.DWord), () => SupportsEcc(device) && gpu.Ecc == false),
+			("Disabling Error Code Correction (ECC)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMAssertOnEccErrors", 0, RegistryValueKind.DWord), () => SupportsEcc(device) && gpu.Ecc == false),
 
 			// enable gsp firmware
-			("Enabling GSP Firmware", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableGpuFirmware", 1, RegistryValueKind.DWord), () => gpu.GspFirmware == true),
-			("Enabling GSP Firmware", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "EnableGpuFirmwareLogs", 0, RegistryValueKind.DWord), () => gpu.GspFirmware == true),
+			("Enabling GSP Firmware", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableGpuFirmware", 1, RegistryValueKind.DWord), () => gpu.GspFirmware == true),
+			("Enabling GSP Firmware", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "EnableGpuFirmwareLogs", 0, RegistryValueKind.DWord), () => gpu.GspFirmware == true),
 
 			// disable high-bandwidth digital content protection (hdcp)
-			("Disabling High-Bandwidth Digital Content Protection (HDCP)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RMHdcpKeyglobZero", 1, RegistryValueKind.DWord), () => gpu.HDCP == false),
-			("Disabling High-Bandwidth Digital Content Protection (HDCP)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, gpu.RegistryPath, "RmDisableHdcp22", 1, RegistryValueKind.DWord), () => gpu.HDCP == false),
+			("Disabling High-Bandwidth Digital Content Protection (HDCP)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RMHdcpKeyglobZero", 1, RegistryValueKind.DWord), () => gpu.Hdcp == false),
+			("Disabling High-Bandwidth Digital Content Protection (HDCP)", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, device.RegistryPath, "RmDisableHdcp22", 1, RegistryValueKind.DWord), () => gpu.Hdcp == false),
 
 			// disable high-definition multimedia interface (hdmi)/displayport (dp) audio
-			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => GpuHelper.ToggleHdmiDpAudio(gpu, false), () => gpu.HDMIDPAudio == false)
+			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => { foreach (string id in DevicesHelper.GetSiblingInstanceIds(device.Location, Constants.Device.SystemClassGuid)) DevicesHelper.SetState(id, false); }, () => gpu.HdmiDpAudio == false)
 		};
 
 		return actions;

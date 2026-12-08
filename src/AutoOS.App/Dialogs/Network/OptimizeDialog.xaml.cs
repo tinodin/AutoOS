@@ -1,7 +1,7 @@
 using AutoOS.App.Data.Enums;
 using AutoOS.App.ViewModels.Dialogs;
 using AutoOS.App.ViewModels.Dialogs.Network;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.App.Data.Models.Network;
 using Microsoft.UI.Xaml.Controls;
 
 namespace AutoOS.App.Dialogs.Network;
@@ -25,5 +25,5 @@ public sealed partial class OptimizeDialog : ContentDialog, IDialog<OptimizeDial
 	}
 
 	private void Adapters_SelectionChanged(object sender, SelectionChangedEventArgs e)
-		=> ViewModel.SelectedAdapters = Adapters.SelectedItems.OfType<DeviceInfo>().ToList();
+		=> ViewModel.SelectedAdapters = Adapters.SelectedItems.OfType<AdapterItem>().ToList();
 }

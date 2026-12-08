@@ -1,11 +1,12 @@
 using System.Text.Json.Nodes;
 using AutoOS.App.Views.Installer.Actions;
-using AutoOS.Core.Data.Models.Device;
-using AutoOS.Core.Helpers.Device;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Logging;
 using AutoOS.Core.Helpers.Registry;
 using AutoOS.Core.Helpers.Services;
 using AutoOS.Core.Helpers.Sound;
+using AutoOS.Core.Helpers.Xhci;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage;
@@ -21,8 +22,8 @@ public static class StartupStage
 		if (localSettings.Values["XHCIs"] == null)
 		{
 			var json = new JsonArray();
-			foreach (DeviceInfo device in DeviceHelper.GetDevices(DeviceType.XHCI))
-				json.Add((JsonNode)new JsonObject { ["PnpDeviceId"] = JsonValue.Create(device.PnpDeviceId), ["IsActive"] = JsonValue.Create(false) });
+			foreach (Device device in DevicesHelper.GetDevices(DeviceCategory.Xhci))
+				json.Add((JsonNode)new JsonObject { ["PnpDeviceId"] = JsonValue.Create(device.InstanceId), ["IsActive"] = JsonValue.Create(false) });
 			localSettings.Values["XHCIs"] = json.ToJsonString();
 		}
 
@@ -45,10 +46,10 @@ public static class StartupStage
 			("Applying MSI Afterburner profile", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe"), Arguments = "/Profile1 /q" })!.WaitForExitAsync(), () => MSI == true),
 
 			// apply sound buffer sizes
-			("Applying sound buffer sizes", async () => SoundHelper.SetBufferSizes(), () => SOUND == true),
+			("Applying sound buffer sizes", async () => SoundHelper.ApplyBufferSizes(), () => SOUND == true),
 
-			// disable xhci interrupt moderation (imod)
-			("Disabling XHCI Interrupt Moderation (IMOD)", async () => { foreach (DeviceInfo device in DeviceHelper.GetDevices(DeviceType.XHCI)) if (JsonNode.Parse(localSettings.Values["XHCIs"]?.ToString() ?? "[]")?.AsArray()?.FirstOrDefault(x => x?["PnpDeviceId"]?.ToString() == device.PnpDeviceId)?["IsActive"]?.GetValue<bool>() == false) DeviceHelper.ToggleImod(device, false); }, () => IMOD),
+			// disable xhci interrupt moderation
+			("Disabling XHCI Interrupt Moderation (IMOD)", async () => { foreach (Device device in DevicesHelper.GetDevices(DeviceCategory.Xhci)) if (JsonNode.Parse(localSettings.Values["XHCIs"]?.ToString() ?? "[]")?.AsArray()?.FirstOrDefault(x => x?["PnpDeviceId"]?.ToString() == device.InstanceId)?["IsActive"]?.GetValue<bool>() == false) XhciHelper.SetInterruptModerationState(device, false); }, () => IMOD),
 
 			// launch obs studio
 			("Launching OBS Studio", async () => ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel")), () => OBS == true),
@@ -97,7 +98,7 @@ public static class StartupStage
 					{
 						try
 						{
-							LogHelper.LogError(ex, null, previousTitle);
+							LogHelper.LogError(ex, previousTitle);
 						}
 						catch { }
 						StartupWindow.Status.Text = ex.Message;
@@ -128,7 +129,7 @@ public static class StartupStage
 				{
 					try
 					{
-						LogHelper.LogError(ex, null, previousTitle);
+						LogHelper.LogError(ex, previousTitle);
 					}
 					catch { }
 					StartupWindow.Status.Text = ex.Message;

@@ -7,12 +7,10 @@ using System.Text.RegularExpressions;
 using AutoOS.Core.Data.Models.Bios;
 using AutoOS.Core.Helpers.Bios;
 using AutoOS.Core.Helpers.Database;
-using AutoOS.Core.Helpers.Device;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.Core.Helpers.Devices;
+using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Helpers.Games;
 using AutoOS.Core.Data.Models.Games;
-using AutoOS.Core.Helpers.GPU;
-using AutoOS.Core.Data.Models.GPU;
 using AutoOS.Core.Helpers.Monitor;
 using AutoOS.Core.Helpers.OS;
 using AutoOS.Core.Helpers.RAM;
@@ -21,6 +19,8 @@ using AutoOS.Core.Helpers.Sound;
 using AutoOS.Core.Data.Models.Sound;
 using DevWinUI;
 using Windows.Storage;
+using AutoOS.Core.Helpers.GPU;
+using NetworkHelper = AutoOS.Core.Helpers.Network.NetworkHelper;
 
 namespace AutoOS.Core.Helpers.Logging;
 
@@ -45,10 +45,10 @@ public static partial class LogHelper
 		}
 	};
 
-	public static async Task Log(IEnumerable<GpuInfo>? selectedGpus = null)
+	public static async Task Log()
 	{
 #if !DEBUG
-		JsonObject embed = await GetOverview(selectedGpus, null, null, true);
+		JsonObject embed = await GetOverview(null, null, true);
 		var webhookPayload = new JsonObject
 		{
 			["embeds"] = new JsonArray { (JsonNode)embed }
@@ -67,13 +67,13 @@ public static partial class LogHelper
 #endif
 	}
 
-	public static void LogError(Exception ex, IEnumerable<GpuInfo>? selectedGpus = null, string? actionTitle = null)
+	public static void LogError(Exception ex, string? actionTitle = null)
 	{
 #if !DEBUG
 		try
 		{
 			using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-			JsonObject embed = GetOverview(selectedGpus, ex, actionTitle).GetAwaiter().GetResult();
+			JsonObject embed = GetOverview(ex, actionTitle).GetAwaiter().GetResult();
 			var webhookPayload = new JsonObject
 			{
 				["embeds"] = new JsonArray { (JsonNode)embed }
@@ -116,7 +116,7 @@ public static partial class LogHelper
 #endif
 	}
 
-	private static async Task<JsonObject> GetOverview(IEnumerable<GpuInfo>? selectedGpus = null, Exception? ex = null, string? actionTitle = null, bool includeGames = false)
+	private static async Task<JsonObject> GetOverview(Exception? ex = null, string? actionTitle = null, bool includeGames = false)
 	{
 		List<DiscordHelper.DiscordAccountInfo> discordAccounts = DiscordHelper.GetLocalAccounts();
 		if (discordAccounts.Count == 0)
@@ -129,36 +129,40 @@ public static partial class LogHelper
 		RamInfo ramInfo = RamHelper.GetRam();
 		string ram = ramInfo != null ? $"{ramInfo.CapacityGB:N1} GB {ramInfo.DDRVersion} @ {ramInfo.MaxSpeedMHz} MHz" : "N/A";
 
-		List<GpuInfo> currentGpus = GpuHelper.GetGPUs();
-		string gpus = string.Join("\n", currentGpus.Select(gpu => $"{gpu.DeviceName} ({gpu.DeviceId}, {gpu.CurrentVersion}, {selectedGpus?.FirstOrDefault(x => x.PnPDeviceId == gpu.PnPDeviceId)?.Install ?? true})"));
+		List<Device> currentGpus = DevicesHelper.GetDevices(DeviceCategory.Gpu);
+		string gpus = string.Join("\n", currentGpus.Select(gpu =>
+		{
+			GpuHelper.GetGpu(gpu);
+			return $"{gpu.FriendlyName} ({gpu.DeviceId}, {gpu.DriverVersion})";
+		}));
 
 		string monitors = string.Join("\n", MonitorHelper.GetMonitors().Select(m => $"{m.DeviceName} ({m.Resolution.Width}x{m.Resolution.Height} @ {m.RefreshRate} Hz)"));
 
-		List<DeviceInfo> nicsList = DeviceHelper.GetDevices(DeviceType.NIC);
-		string nics = nicsList.Count > 0 ? string.Join("\n", nicsList.Select(n => $"{n.FriendlyName} ({n.DeviceId}, {n.DriverType} {n.CurrentVersion}, {n.IsActive})")) : "N/A";
+		List<Device> nicsList = DevicesHelper.GetDevices(DeviceCategory.NetworkAdapter);
+		var adapters = nicsList.ToDictionary(nic => nic.InstanceId, nic => NetworkHelper.GetAdapter(nic));
+
+		string nics = nicsList.Count > 0 ? string.Join("\n", nicsList.Select(n => $"{n.FriendlyName} ({n.DeviceId}, {adapters[n.InstanceId].DriverType} {n.DriverVersion}, {adapters[n.InstanceId].IsActive})")) : "N/A";
 
 		var audioParts = new List<string>();
 
-		DeviceInfo? outputDevice = SoundHelper.GetDefaultAudioDeviceInfo(Windows.Win32.Media.Audio.EDataFlow.eRender);
+		Device? outputDevice = SoundHelper.GetDefaultEndpoint(Windows.Win32.Media.Audio.EDataFlow.eRender);
 		if (outputDevice != null)
 		{
-			AudioDetails outputDetails = SoundHelper.GetAudioDetails(outputDevice);
-			List<BufferSizeOption> outputBuffers = SoundHelper.GetBufferSizes(outputDevice);
-			BufferSizeOption? currentBuffer = outputBuffers.FirstOrDefault(buffer => buffer.IsCurrent);
+			Endpoint outputDetails = SoundHelper.GetEndpoint(outputDevice);
+			BufferSize? currentBuffer = outputDetails.BufferSizes.FirstOrDefault(buffer => buffer.Current);
 
-			string outputFormat = $"{outputDetails.CurrentChannels} channels, {outputDetails.CurrentBitDepth} bit, {outputDetails.CurrentSampleRate} Hz";
+			string outputFormat = $"{outputDetails.Channels} channels, {outputDetails.BitDepth} bit, {outputDetails.SampleRate} Hz";
 			string outputBuffer = currentBuffer != null ? $"{currentBuffer.Frames} samples" : "N/A";
 			audioParts.Add($"{outputDevice.FriendlyName} ({outputFormat}, {outputBuffer})");
 		}
 
-		DeviceInfo? inputDevice = SoundHelper.GetDefaultAudioDeviceInfo(Windows.Win32.Media.Audio.EDataFlow.eCapture);
+		Device? inputDevice = SoundHelper.GetDefaultEndpoint(Windows.Win32.Media.Audio.EDataFlow.eCapture);
 		if (inputDevice != null)
 		{
-			AudioDetails inputDetails = SoundHelper.GetAudioDetails(inputDevice);
-			List<BufferSizeOption> inputBuffers = SoundHelper.GetBufferSizes(inputDevice);
-			BufferSizeOption? currentBuffer = inputBuffers.FirstOrDefault(buffer => buffer.IsCurrent);
+			Endpoint inputDetails = SoundHelper.GetEndpoint(inputDevice);
+			BufferSize? currentBuffer = inputDetails.BufferSizes.FirstOrDefault(buffer => buffer.Current);
 
-			string inputFormat = $"{inputDetails.CurrentChannels} channels, {inputDetails.CurrentBitDepth} bit, {inputDetails.CurrentSampleRate} Hz";
+			string inputFormat = $"{inputDetails.Channels} channels, {inputDetails.BitDepth} bit, {inputDetails.SampleRate} Hz";
 			string inputBuffer = currentBuffer != null ? $"{currentBuffer.Frames} samples" : "N/A";
 			audioParts.Add($"{inputDevice.FriendlyName} ({inputFormat}, {inputBuffer})");
 		}

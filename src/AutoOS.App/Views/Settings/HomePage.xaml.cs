@@ -259,7 +259,7 @@ public sealed partial class HomePage : Page
 			Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\AutoOS", "IsInstalled", 1, RegistryValueKind.DWord);
 			try
 			{
-				_ = LogHelper.Log(PreparingStage.GPUs);
+				_ = LogHelper.Log();
 			}
 			catch (Exception ex)
 			{

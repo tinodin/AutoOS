@@ -1,8 +1,10 @@
 using AutoOS.App.Common;
-using AutoOS.Core.Data.Models.GPU;
+using AutoOS.App.Data.Contracts.GPU;
+using AutoOS.App.Data.Models.GPU;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
-using AutoOS.Core.Helpers.GPU;
 using AutoOS.Core.Helpers.Monitor;
 using AutoOS.Core.Helpers.Processes;
 using AutoOS.Core.Helpers.Registry;
@@ -18,13 +20,13 @@ public static class GraphicsStage
 	private static readonly ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
 	public static async Task<List<(string Title, Func<Task> Action, Func<bool>? Condition)>> GetActions()
 	{
-		List<GpuInfo> GPUs = PreparingStage.GPUs;
+		List<GpuSelection> GPUs = PreparingStage.GPUs;
 		bool MSI = PreparingStage.MSI;
 		bool CRU = PreparingStage.CRU;
 		bool ImportMonitorConfig = PreparingStage.ImportMonitorConfig;
-		bool NVIDIA = GPUs.Any(gpu => gpu.VendorId == "10de");
-		bool AMD = GPUs.Any(gpu => gpu.VendorId == "1002");
-		bool INTEL = GPUs.Any(gpu => gpu.VendorId == "8086");
+		bool NVIDIA = GPUs.Any(gpu => gpu.Device.VendorId == "10de");
+		bool AMD = GPUs.Any(gpu => gpu.Device.VendorId == "1002");
+		bool INTEL = GPUs.Any(gpu => gpu.Device.VendorId == "8086");
 
 		InIHelper iniHelper = new(Path.Combine(Path.GetTempPath(), "obs-studio", "basic", "profiles", "Untitled", "basic.ini"));
 		string obsVersion = "";
@@ -121,47 +123,21 @@ public static class GraphicsStage
 		var latestDrivers = new Dictionary<string, (string Version, string Url)>();
 		var driverInstallActions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>();
 		var driverTweakActions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>();
+		IGpuService gpuService = Ioc.Default.GetRequiredService<IGpuService>();
+		List<Device> liveGpus = await Task.Run(() => DevicesHelper.GetDevices(DeviceCategory.Gpu));
 
-		foreach (GpuInfo gpu in gpus)
+		foreach (GpuSelection gpu in gpus)
 		{
-			(string? newestVersion, string? newestDownloadUrl) = gpu.VendorId switch
-			{
-				"10de" => await NvidiaHelper.CheckUpdate(gpu),
-				"1002" => await AmdHelper.CheckUpdate(gpu),
-				"8086" => await IntelHelper.CheckUpdate(gpu),
-				_ => ("", "")
-			};
+			Device device = liveGpus.FirstOrDefault(d => d.InstanceId == gpu.Device.InstanceId) ?? gpu.Device;
+			(string? newestVersion, string? newestDownloadUrl) = await gpuService.CheckUpdateAsync(device, gpu.Gpu);
 
-			if (!latestDrivers.TryGetValue(gpu.VendorId, out (string Version, string Url) driver) || driver.Version != newestVersion)
+			if (!latestDrivers.TryGetValue(device.VendorId, out (string Version, string Url) driver) || driver.Version != newestVersion)
 			{
-				latestDrivers[gpu.VendorId] = (newestVersion ?? "", newestDownloadUrl ?? "");
-
-				switch (gpu.VendorId)
-				{
-					case "10de":
-						driverInstallActions.AddRange(NvidiaHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new InstallPageReporter()));
-						break;
-					case "1002":
-						driverInstallActions.AddRange(AmdHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new InstallPageReporter()));
-						break;
-					case "8086":
-						driverInstallActions.AddRange(IntelHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new InstallPageReporter()));
-						break;
-				}
+				latestDrivers[device.VendorId] = (newestVersion ?? "", newestDownloadUrl ?? "");
+				driverInstallActions.AddRange(gpuService.GetInstallActions(device, gpu.Gpu, newestVersion ?? "", newestDownloadUrl, new InstallPageReporter()));
 			}
 
-			switch (gpu.VendorId)
-			{
-				case "10de":
-					driverTweakActions.AddRange(NvidiaHelper.TweakActions(gpu, newestVersion ?? ""));
-					break;
-				case "1002":
-					driverTweakActions.AddRange(AmdHelper.TweakActions(gpu));
-					break;
-				case "8086":
-					driverTweakActions.AddRange(IntelHelper.TweakActions(gpu));
-					break;
-			}
+			driverTweakActions.AddRange(gpuService.GetTweakActions(device, gpu.Gpu, newestVersion ?? ""));
 		}
 
 		return [.. driverInstallActions, .. driverTweakActions, .. actions];

@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using AutoOS.Core.Common;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Data.Models.GPU;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
-using AutoOS.Core.Data.Models.GPU;
 using AutoOS.Core.Helpers.Logging;
 using AutoOS.Core.Helpers.Processes;
 using AutoOS.Core.Helpers.Registry;
@@ -33,7 +35,7 @@ public static partial class IntelHelper
 	[GeneratedRegex(@"^WIN_DCA.*\.msi$", RegexOptions.IgnoreCase)]
 	private static partial Regex DcaFileRegex();
 
-	public static async Task<(string newestVersion, string newestDownloadUrl)> CheckUpdate(GpuInfo gpu)
+	public static async Task<(string newestVersion, string newestDownloadUrl)> CheckUpdate(Device device, Gpu gpu)
 	{
 		string codename = gpu.Codename;
 		string driverPageUrl = string.Empty;
@@ -46,7 +48,7 @@ public static partial class IntelHelper
 		string[] intel4to5 = ["4th Gen Core Processor", "Crystal Well", "Haswell", "Broadwell"];
 		string[] intel6 = ["Skylake", "Apollo Lake"];
 		string[] intel7to10 = ["Kaby Lake", "Coffee Lake", "Whiskey Lake", "Comet Lake", "Ice Lake", "Lakefield", "Elkhart Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1"];
+		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor"];
 		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake", "DG2"];
 
 		bool is3rd = intel3.Any(c => Normalize(codename).Contains(Normalize(c)));
@@ -69,7 +71,7 @@ public static partial class IntelHelper
 		else if (isArc)
 			driverPageUrl = "https://www.intel.com/content/www/us/en/download/785597/intel-arc-graphics-windows.html";
 		else
-			LogHelper.LogError(new Exception($"Unsupported Codename: {codename}"), null, null);
+			LogHelper.LogError(new Exception($"Unsupported Codename: {codename}"), actionTitle: null);
 
 		var startInfo = new ProcessStartInfo
 		{
@@ -100,7 +102,7 @@ public static partial class IntelHelper
 		return (newestVersion, newestDownloadUrl);
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(GpuInfo gpu, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(Device device, Gpu gpu, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
 	{
 		string codename = gpu.Codename;
 		static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
@@ -108,7 +110,7 @@ public static partial class IntelHelper
 		string[] intel3 = ["3rd Gen Core processor", "Ivy Bridge"];
 		string[] intel4to5 = ["Crystal Well", "Haswell", "Broadwell"];
 		string[] intel6 = ["Skylake", "Apollo Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1"];
+		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor", "13th Gen Core Processor", "14th Gen Core Processor"];
 		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake"];
 
 		bool Intel_3rd = false;
@@ -147,17 +149,16 @@ public static partial class IntelHelper
 			($@"Stripping INTEL driver {newestVersion}", async () => { foreach (string file in Directory.GetFiles(Path.Combine(Path.GetTempPath(), "INTEL", "driver", "Resources", "Extras"))) if (DcaFileRegex().IsMatch(Path.GetFileName(file))) File.Delete(file); }, () => Intel_11th_14th || Intel_Arc),
 
 			// update/install intel driver
-			(gpu.IsInstalled ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "igxpin.exe"), Arguments = "-s", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == true || Intel_4th_5th == true),
-			(gpu.IsInstalled ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "Installer.exe"), Arguments = "/silent", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == false && Intel_4th_5th == false),
-			(gpu.IsInstalled ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Task.Delay(3000), null),
-			(gpu.IsInstalled ? $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => GpuHelper.RefreshGpu(gpu), null),
+			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "igxpin.exe"), Arguments = "-s", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == true || Intel_4th_5th == true),
+			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "Installer.exe"), Arguments = "/silent", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == false && Intel_4th_5th == false),
+			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Task.Delay(3000), null),
 			("Cleaning up INTEL files", async () => { string path = Path.Combine(Path.GetTempPath(), "INTEL"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
 		};
 
 		return actions;
 	}
 
-	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(GpuInfo gpu)
+	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(Device device, Gpu gpu)
 	{
 		string codename = gpu.Codename;
 		static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
@@ -166,7 +167,7 @@ public static partial class IntelHelper
 		string[] intel4to5 = ["Crystal Well", "Haswell", "Broadwell"];
 		string[] intel6 = ["Skylake", "Apollo Lake"];
 		string[] intel7to10 = ["Kaby Lake", "Coffee Lake", "Whiskey Lake", "Comet Lake", "Ice Lake", "Lakefield", "Elkhart Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1"];
+		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor", "13th Gen Core Processor", "14th Gen Core Processor"];
 		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake"];
 
 		bool Intel_3rd = false;
@@ -204,7 +205,7 @@ public static partial class IntelHelper
 			("Disabling unnecessary services", async () => ServicesHelper.StopService("igfxCUIService2.0.0.0"), () => Intel_4th_5th == true || Intel_6th == true || Intel_7th_10th == true || Intel_11th_14th == true),
 		
 			// disable high-definition multimedia interface (hdmi)/displayport (dp) audio
-			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => GpuHelper.ToggleHdmiDpAudio(gpu, false), () => gpu.HDMIDPAudio == false)
+			("Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio", async () => { foreach (string id in DevicesHelper.GetSiblingInstanceIds(device.Location, Constants.Device.SystemClassGuid)) DevicesHelper.SetState(id, false); }, () => gpu.HdmiDpAudio == false)
 		};
 
 		return actions;

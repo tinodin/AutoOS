@@ -15,7 +15,7 @@ public static class SchedulingStage
 		{
 			// optimize affinities
 			("Optimizing Affinities", async () => await Task.Delay(1000), () => PCores >= 4),
-			("Optimizing Affinities", async () => await SchedulingHelper.OptimizeAffinities(), () => PCores >= 4),
+			("Optimizing Affinities", async () => await Task.Run(SchedulingHelper.Optimize), () => PCores >= 4),
 			("Optimizing Affinities", async () => await Task.Delay(2000), () => PCores >= 4),
 
 			// disable interrupt steering

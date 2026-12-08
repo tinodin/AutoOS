@@ -127,7 +127,7 @@ public sealed partial class NetworkPage : Page
 	}
 
 	private void TreeGrid_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
-		=> TreeGridContextFlyoutHelper.HandleCellContextRequested<Node>(sender, args, NetworkPageViewModel.GetContextFlyoutItems, ViewModel.CopyTextCommand);
+		=> TreeGridContextFlyoutHelper.HandleCellContextRequested<Node>(sender, args, NetworkPageViewModel.GetContextFlyoutItems, ViewModel.CopyTextCommand, ViewModel.GetContextActions);
 
 	private void TreeGrid_TreeGridContextFlyoutOpening(object? sender, TreeGridContextFlyoutEventArgs e) => TreeGridContextFlyoutHelper.ShowHeaderContextFlyout(sender!, e);
 

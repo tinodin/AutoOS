@@ -1,10 +1,10 @@
 using AutoOS.App.Data.Contexts.Bios;
 using AutoOS.App.Data.Contracts.Bios;
-using AutoOS.App.Data.Contracts.Network;
+using AutoOS.App.Data.Contracts.GPU;
 using AutoOS.App.Data.Contracts.Power;
 using AutoOS.App.Services;
 using AutoOS.App.Services.Bios;
-using AutoOS.App.Services.Network;
+using AutoOS.App.Services.GPU;
 using AutoOS.App.Services.Power;
 using AutoOS.App.ViewModels;
 using AutoOS.App.Views;
@@ -39,11 +39,14 @@ public partial class App : Application
 		.AddSingleton<ThemeService>()
 		.AddSingleton<IThemeService>(serviceProvider => serviceProvider.GetRequiredService<ThemeService>())
 		.AddSingleton<IDialogService, DialogService>()
-		.AddSingleton<IStatusCenterService, StatusCenterService>()
-		.AddTransient<INetworkSettingsService, NetworkSettingsService>()
+		.AddTransient<IGpuService, GpuService>()
 		.AddTransient<NetworkPageViewModel>()
 		.AddTransient<IPowerPlanService, PowerPlanService>()
 		.AddTransient<PowerPageViewModel>()
+		.AddTransient<SchedulingPageViewModel>()
+		.AddTransient<DevicesPageViewModel>()
+		.AddTransient<SoundPageViewModel>()
+		.AddTransient<GraphicsPageViewModel>()
 		.AddSingleton<IBiosSettingsContext, BiosSettingsContext>()
 		.AddSingleton<IBiosNvramService, BiosNvramService>()
 		.AddSingleton<IBiosBackupService, BiosBackupService>()
@@ -203,7 +206,7 @@ public partial class App : Application
 				{
 					try
 					{
-						await MessageBox.ShowErrorAsync(MainWindow, ex.Message, "Unexpected Error");
+						await MessageBox.ShowErrorAsync(MainWindow.AppWindow, ex.Message, "Unexpected Error");
 					}
 					catch
 					{
@@ -217,7 +220,7 @@ public partial class App : Application
 
 		try
 		{
-			LogHelper.LogError(ex, PreparingStage.GPUs);
+			LogHelper.LogError(ex);
 		}
 		catch (Exception exception)
 		{

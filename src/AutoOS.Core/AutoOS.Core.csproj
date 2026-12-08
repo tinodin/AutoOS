@@ -31,6 +31,13 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<Content Include="Helpers\Devices\pci.ids">
+			<Link>pci.ids</Link>
+			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
 		<Content Include="Drivers\Ami\amigendrv64.sys">
 			<Link>Drivers\Ami\amigendrv64.sys</Link>
 			<CopyToOutputDirectory>Always</CopyToOutputDirectory>

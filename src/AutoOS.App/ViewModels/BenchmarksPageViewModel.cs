@@ -712,7 +712,7 @@ public sealed partial class BenchmarksPageViewModel(IDialogService dialogService
 		if (process is null)
 		{
 			IsRecording = false;
-			await MessageBox.ShowErrorAsync(App.MainWindow, "PresentMon failed to start.", "Recording Error");
+			await MessageBox.ShowErrorAsync(App.MainWindow.AppWindow, "PresentMon failed to start.", "Recording Error");
 			return;
 		}
 
@@ -747,14 +747,14 @@ public sealed partial class BenchmarksPageViewModel(IDialogService dialogService
 
 			if (!File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
 			{
-				await MessageBox.ShowErrorAsync(App.MainWindow, "PresentMon exited without producing a recording file.");
+				await MessageBox.ShowErrorAsync(App.MainWindow.AppWindow, "PresentMon exited without producing a recording file.");
 			}
 
 			PresentMonRecordingService.PlayCompletedSound();
 		}
 		catch (Exception ex)
 		{
-			await MessageBox.ShowErrorAsync(App.MainWindow, $"An error occurred while recording: {ex.Message}", "Recording Error");
+			await MessageBox.ShowErrorAsync(App.MainWindow.AppWindow, $"An error occurred while recording: {ex.Message}", "Recording Error");
 			return;
 		}
 		finally

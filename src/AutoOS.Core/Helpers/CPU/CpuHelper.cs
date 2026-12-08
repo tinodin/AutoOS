@@ -1,3 +1,4 @@
+using System.Diagnostics.Eventing.Reader;
 using System.Runtime.InteropServices;
 using AutoOS.Core.Data.Spoofs;
 using AutoOS.Core.Data.Models.CPU;
@@ -10,6 +11,10 @@ namespace AutoOS.Core.Helpers.CPU;
 
 public static partial class CpuHelper
 {
+	private static CpuTopology? _topology;
+	private static List<CpuSet>? _topologySpoofedSets;
+	private static Dictionary<int, CppcRating>? _cppcRatings;
+
 	public static CpuArchitecture GetCpuArchitecture()
 	{
 		using RegistryKey? key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
@@ -123,11 +128,22 @@ public static partial class CpuHelper
 		return $"AMD Family {family:X2}H Model {model:X2}H";
 	}
 
-	public static unsafe CpuTopology GetTopology()
+	public static CpuTopology GetTopology()
+	{
+		List<CpuSet>? fakeCpuSets = CpuSetSpoofs.SpoofedCpuSets;
+		if (_topology != null && ReferenceEquals(_topologySpoofedSets, fakeCpuSets))
+			return _topology;
+
+		CpuTopology topology = GetTopologyCore(fakeCpuSets);
+		_topology = topology;
+		_topologySpoofedSets = fakeCpuSets;
+		return topology;
+	}
+
+	private static unsafe CpuTopology GetTopologyCore(List<CpuSet>? fakeCpuSets)
 	{
 		var info = new CpuTopology();
 
-		List<CpuSet>? fakeCpuSets = CpuSetSpoofs.SpoofedCpuSets;
 		if (fakeCpuSets is { Count: > 0 })
 		{
 			info.CpuSets = [.. fakeCpuSets.OrderBy(c => c.EfficiencyClass).ThenBy(c => c.CoreIndex).ThenBy(c => c.LogicalProcessorIndex)];
@@ -185,6 +201,61 @@ public static partial class CpuHelper
 		}
 
 		return info;
+	}
+
+	private static Dictionary<int, CppcRating> GetCppcRatings()
+	{
+		if (_cppcRatings == null)
+		{
+			int processorCount = Environment.ProcessorCount;
+			var percentages = new Dictionary<int, int>(processorCount);
+
+			try
+			{
+				var query = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='Microsoft-Windows-Kernel-Processor-Power'] and EventID=55]]")
+				{
+					ReverseDirection = true
+				};
+
+				using EventLogReader reader = new(query);
+
+				while (percentages.Count < processorCount)
+				{
+					using EventRecord? record = reader.ReadEvent();
+					if (record == null)
+						break;
+
+					IList<EventProperty> properties = record.Properties;
+					if (properties.Count < 7 || Convert.ToInt32(properties[0].Value) != 0)
+						continue;
+
+					int number = Convert.ToInt32(properties[1].Value);
+					if (percentages.ContainsKey(number))
+						continue;
+
+					percentages[number] = Convert.ToInt32(properties[5].Value);
+				}
+			}
+			catch
+			{
+			}
+
+			List<int> distinct = [.. percentages.Values.Distinct().OrderByDescending(p => p)];
+			var ratings = new Dictionary<int, CppcRating>(percentages.Count);
+			if (distinct.Count > 1)
+			{
+				var rankByPercent = new Dictionary<int, int>(distinct.Count);
+				for (int i = 0; i < distinct.Count; i++)
+					rankByPercent[distinct[i]] = i + 1;
+
+				foreach ((int number, int percent) in percentages)
+					ratings[number] = new CppcRating(percent, rankByPercent[percent]);
+			}
+
+			_cppcRatings = ratings;
+		}
+
+		return _cppcRatings;
 	}
 
 	private static void ProcessCpuSets(List<CpuSet> cpuSets, CpuTopology info)
@@ -253,6 +324,7 @@ public static partial class CpuHelper
 	public static List<CpuCore> GroupCpuSetsByCore(List<CpuSet> cpuSets, int offset = 0)
 	{
 		var cores = new Dictionary<byte, CpuCore>();
+		Dictionary<int, CppcRating> cppcRatings = GetCppcRatings();
 		int sequentialNumber = offset;
 
 		foreach (CpuSet? cpuSet in cpuSets.OrderBy(c => c.LogicalProcessorIndex))
@@ -270,8 +342,10 @@ public static partial class CpuHelper
 			core.Threads.Add(new CpuThread
 			{
 				CpuId = cpuSet.Id,
+				LogicalProcessorIndex = cpuSet.LogicalProcessorIndex,
 				Name = $"Thread {cpuSet.LogicalProcessorIndex}",
-				BitMask = 1UL << cpuSet.LogicalProcessorIndex
+				BitMask = 1UL << cpuSet.LogicalProcessorIndex,
+				CppcRating = cppcRatings.TryGetValue(cpuSet.LogicalProcessorIndex, out CppcRating rating) ? rating : null
 			});
 		}
 

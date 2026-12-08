@@ -49,6 +49,13 @@ public static class RuntimesStage
 			("Installing .NET 10 Desktop Runtime", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-win-x64.exe"), Arguments = "/install /quiet /norestart" , WindowStyle = ProcessWindowStyle.Hidden })!.WaitForExitAsync(), null),
 			("Cleaning up .NET 10 Desktop Runtime files", async () => { string path = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-win-x64.exe"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
 
+			// download .net 11 desktop runtime
+			("Downloading .NET 11 Desktop Runtime", async () => await DownloadHelper.Download("https://aka.ms/dotnet/11.0/windowsdesktop-runtime-win-x64.exe", Path.GetTempPath(), "windowsdesktop-runtime-win-x64.exe", new InstallPageReporter()), null),
+
+			// install .net 11 desktop runtime
+			("Installing .NET 11 Desktop Runtime", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-win-x64.exe"), Arguments = "/install /quiet /norestart" , WindowStyle = ProcessWindowStyle.Hidden })!.WaitForExitAsync(), null),
+			("Cleaning up .NET 11 Desktop Runtime files", async () => { string path = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-win-x64.exe"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
+
 			// download microsoft windows app runtime
 			("Downloading Microsoft Windows App Runtime", async () => await DownloadHelper.Download("https://aka.ms/windowsappsdk/1.6/latest/windowsappruntimeinstall-x64.exe", Path.GetTempPath(), "WindowsAppRuntimeInstall-x64.exe", new InstallPageReporter()), null),
 

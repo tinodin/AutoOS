@@ -67,6 +67,7 @@
 		<!--  Cell Style Selector  -->
 		<templateselectors:CellStyleSelector
 			x:Key="CellStyleSelector"
+			CautionExpanderStyle="{StaticResource CautionExpanderCellStyle}"
 			CautionStyle="{StaticResource CautionCellStyle}"
 			CriticalStyle="{StaticResource CriticalCellStyle}"
 			SuccessStyle="{StaticResource SuccessCellStyle}" />
@@ -74,6 +75,7 @@
 		<!--  Compare Cell Style Selector  -->
 		<templateselectors:CompareCellStyleSelector
 			x:Key="CompareCellStyleSelector"
+			CautionExpanderStyle="{StaticResource CautionExpanderCellStyle}"
 			CautionStyle="{StaticResource CautionCellStyle}"
 			CriticalStyle="{StaticResource CriticalCellStyle}"
 			SuccessStyle="{StaticResource SuccessCellStyle}" />
@@ -81,6 +83,7 @@
 		<!--  Changes Cell Style Selector  -->
 		<templateselectors:ChangesCellStyleSelector
 			x:Key="ChangesCellStyleSelector"
+			CautionExpanderStyle="{StaticResource CautionExpanderCellStyle}"
 			CautionStyle="{StaticResource CautionCellStyle}"
 			CriticalStyle="{StaticResource CriticalCellStyle}"
 			SuccessStyle="{StaticResource SuccessCellStyle}" />
@@ -341,6 +344,7 @@
 						DataValidationMode="InView"
 						EditTrigger="OnTap"
 						ExpandStateMappingName="IsExpanded"
+						ExpanderCellStyleSelector="{StaticResource CellStyleSelector}"
 						FilterLevel="All"
 						GridLinesVisibility="Both"
 						HeaderLinesVisibility="Both"
@@ -440,6 +444,7 @@
 						DataValidationMode="InView"
 						EditTrigger="OnTap"
 						ExpandStateMappingName="IsExpanded"
+						ExpanderCellStyleSelector="{StaticResource CompareCellStyleSelector}"
 						FilterLevel="All"
 						GridLinesVisibility="Both"
 						HeaderLinesVisibility="Both"
@@ -526,6 +531,7 @@
 						DataValidationMode="InView"
 						EditTrigger="OnTap"
 						ExpandStateMappingName="IsExpanded"
+						ExpanderCellStyleSelector="{StaticResource ChangesCellStyleSelector}"
 						FilterLevel="All"
 						GridLinesVisibility="Both"
 						HeaderLinesVisibility="Both"

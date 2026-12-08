@@ -1,134 +1,374 @@
-using AutoOS.Core.Helpers.CPU;
+using AutoOS.Core.Data.Enums.Scheduling;
 using AutoOS.Core.Data.Models.CPU;
-using AutoOS.Core.Helpers.Device;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Data.Models.Network;
+using AutoOS.Core.Data.Models.Scheduling;
+using AutoOS.Core.Helpers.CPU;
+using AutoOS.Core.Helpers.Devices;
+using AutoOS.Core.Helpers.Network;
+using Microsoft.Win32;
+using Windows.Win32;
+using Windows.Win32.Devices.DeviceAndDriverInstallation;
+using Windows.Win32.Foundation;
 
 namespace AutoOS.Core.Helpers.Scheduling;
 
 public static partial class SchedulingHelper
 {
-	public static async Task OptimizeAffinities(DeviceInfo? device = null, Action<DeviceType, string, DeviceInfo>? onDeviceUpdated = null)
+	private static CpuTopology? _maskTopology;
+	private static Dictionary<DeviceCategory, ulong>? _optimizedMasks;
+
+	public static DeviceScheduling GetScheduling(Device device)
 	{
-		CpuSetsInfo cpuSetsInfo = CpuHelper.GetCpuSets();
-		(List<CpuCore>? pCores, List<CpuCore>? eCores) = CpuHelper.GroupCpuSetsByEfficiencyClass(cpuSetsInfo);
+		Settings settings = GetSettings(device);
+		Capabilities capabilities = GetCapabilities(device);
+		return new DeviceScheduling(settings, capabilities, GetOptimizedSettings(device, settings, capabilities));
+	}
 
-		if (pCores.Count < 4)
-			return;
+	public static Capabilities GetCapabilities(Device device)
+	{
+		uint maxMsiLimit = 0;
+		uint interruptSupport = 0;
+		bool supportsInterrupts = false;
 
-		int cores = pCores.Count;
-		ulong nicMask, xhciMask, gpuMask, audioMask;
-
-		if (cores == 4)
+		unsafe
 		{
-			audioMask = GetCoreMask(pCores[0]);
-			gpuMask = GetCoreMask(pCores[1]) | GetCoreMask(pCores[2]);
-			xhciMask = pCores[3].Threads.First().BitMask;
-			nicMask = pCores[3].Threads.Last().BitMask;
-		}
-		else
-		{
-			nicMask = GetCoreMask(pCores[cores - 1]);
-			xhciMask = GetCoreMask(pCores[cores - 2]);
-			gpuMask = GetCoreMask(pCores[cores - 3]) | GetCoreMask(pCores[cores - 4]);
-			audioMask = GetCoreMask(pCores[cores - 5]);
-		}
-
-		List<DeviceInfo> audioDevices = (device == null || device.DeviceType == DeviceType.AudioController) ? [.. DeviceHelper.GetDevices(DeviceType.AudioController).Where(d => d.SupportsIrq)] : new List<DeviceInfo>();
-		List<DeviceInfo> gpuDevices = (device == null || device.DeviceType == DeviceType.GPU) ? [.. DeviceHelper.GetDevices(DeviceType.GPU).Where(d => d.SupportsIrq)] : new List<DeviceInfo>();
-		List<DeviceInfo> xhciDevices = (device == null || device.DeviceType == DeviceType.XHCI) ? [.. DeviceHelper.GetDevices(DeviceType.XHCI).Where(d => d.SupportsIrq)] : new List<DeviceInfo>();
-		List<DeviceInfo> nicDevices = (device == null || device.DeviceType == DeviceType.NIC) ? [.. DeviceHelper.GetDevices(DeviceType.NIC).Where(d => d.SupportsIrq)] : new List<DeviceInfo>();
-
-		if (device != null)
-		{
-			audioDevices = [.. audioDevices.Where(device => device.PnpDeviceId == device.PnpDeviceId)];
-			gpuDevices = [.. gpuDevices.Where(device => device.PnpDeviceId == device.PnpDeviceId)];
-			xhciDevices = [.. xhciDevices.Where(device => device.PnpDeviceId == device.PnpDeviceId)];
-			nicDevices = [.. nicDevices.Where(device => device.PnpDeviceId == device.PnpDeviceId)];
-		}
-
-		var allChangedDevices = new List<(DeviceInfo device, DeviceType deviceType)>();
-
-		if (audioDevices.Count > 0)
-		{
-			ApplyResult result = ApplyAffinityOnly(audioDevices, audioMask, DeviceType.AudioController);
-			allChangedDevices.AddRange(result.ChangedDevices.Select(d => (d, DeviceType.AudioController)));
-		}
-		if (gpuDevices.Count > 0)
-		{
-			ApplyResult result = ApplyAffinityOnly(gpuDevices, gpuMask, DeviceType.GPU);
-			allChangedDevices.AddRange(result.ChangedDevices.Select(d => (d, DeviceType.GPU)));
-		}
-		if (xhciDevices.Count > 0)
-		{
-			ApplyResult result = ApplyAffinityOnly(xhciDevices, xhciMask, DeviceType.XHCI);
-			allChangedDevices.AddRange(result.ChangedDevices.Select(d => (d, DeviceType.XHCI)));
-		}
-		if (nicDevices.Count > 0)
-		{
-			ApplyResult result = ApplyAffinityOnly(nicDevices, nicMask, DeviceType.NIC);
-			allChangedDevices.AddRange(result.ChangedDevices.Select(d => (d, DeviceType.NIC)));
-		}
-
-		if (allChangedDevices.Count > 0)
-		{
-			if (onDeviceUpdated != null)
+			using SetupDiDestroyDeviceInfoListSafeHandle deviceInfoSet = PInvoke.SetupDiCreateDeviceInfoList(null, default);
+			if (!deviceInfoSet.IsInvalid)
 			{
-				foreach ((DeviceInfo? changedDevice, DeviceType deviceType) in allChangedDevices)
+				var hDevInfo = (HDEVINFO)deviceInfoSet.DangerousGetHandle();
+				SP_DEVINFO_DATA deviceInfoData = new() { cbSize = (uint)sizeof(SP_DEVINFO_DATA) };
+				if (PInvoke.SetupDiOpenDeviceInfo(deviceInfoSet, device.InstanceId, HWND.Null, 0, ref deviceInfoData))
 				{
-					onDeviceUpdated(deviceType, changedDevice.PnpDeviceId, changedDevice);
+					uint requiredSize;
+					Windows.Win32.Devices.Properties.DEVPROPTYPE propertyType;
+					byte[] buffer = new byte[4];
+					fixed (byte* pBuffer = buffer)
+					{
+						DEVPROPKEY msiPropKey = PInvoke.DEVPKEY_PciDevice_InterruptMessageMaximum;
+						if (PInvoke.SetupDiGetDeviceProperty(hDevInfo, &deviceInfoData, &msiPropKey, &propertyType, pBuffer, (uint)buffer.Length, &requiredSize, 0) && requiredSize >= 4)
+							maxMsiLimit = BitConverter.ToUInt32(buffer, 0);
+
+						DEVPROPKEY interruptSupportKey = PInvoke.DEVPKEY_PciDevice_InterruptSupport;
+						if (PInvoke.SetupDiGetDeviceProperty(hDevInfo, &deviceInfoData, &interruptSupportKey, &propertyType, pBuffer, (uint)buffer.Length, &requiredSize, 0) && requiredSize >= 4)
+							interruptSupport = BitConverter.ToUInt32(buffer, 0);
+					}
 				}
 			}
 
-			foreach (DeviceInfo changedDevice in allChangedDevices.Select(d => d.device))
+			fixed (char* pId = device.InstanceId)
 			{
-				await Task.Run(() => DeviceHelper.RestartDevice(changedDevice));
+				if (PInvoke.CM_Locate_DevNode(out uint devInst, pId, CM_LOCATE_DEVNODE_FLAGS.CM_LOCATE_DEVNODE_NORMAL) == CONFIGRET.CR_SUCCESS)
+				{
+					foreach (CM_LOG_CONF confType in new[] { CM_LOG_CONF.ALLOC_LOG_CONF, CM_LOG_CONF.FILTERED_LOG_CONF, CM_LOG_CONF.BASIC_LOG_CONF })
+					{
+						if (PInvoke.CM_Get_First_Log_Conf(out nuint logConf, devInst, confType) != CONFIGRET.CR_SUCCESS)
+							continue;
+
+						try
+						{
+							if (PInvoke.CM_Get_Next_Res_Des(out nuint resDes, logConf, (CM_RESTYPE)4, out _, 0) == CONFIGRET.CR_SUCCESS)
+							{
+								PInvoke.CM_Free_Res_Des_Handle(resDes);
+								supportsInterrupts = true;
+								break;
+							}
+						}
+						finally
+						{
+							PInvoke.CM_Free_Log_Conf_Handle(logConf);
+						}
+					}
+				}
+			}
+		}
+
+		return new Capabilities(supportsInterrupts, (interruptSupport & 4) != 0, maxMsiLimit);
+	}
+
+	public static Settings GetSettings(Device device)
+	{
+		uint msiMode = 2, msiLimit = 0, interruptPolicy = 0, interruptPriority = 0;
+		ulong assignmentSetOverride = 0;
+
+		using RegistryKey? deviceRegKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{device.InstanceId}\Device Parameters", false);
+		if (deviceRegKey != null)
+		{
+			using (RegistryKey? msiKey = deviceRegKey.OpenSubKey(@"Interrupt Management\MessageSignaledInterruptProperties"))
+			{
+				if (msiKey != null)
+				{
+					msiMode = Convert.ToUInt32(msiKey.GetValue("MSISupported") ?? 2);
+					msiLimit = Convert.ToUInt32(msiKey.GetValue("MessageNumberLimit") ?? 0);
+				}
+			}
+
+			using RegistryKey? affinityKey = deviceRegKey.OpenSubKey(@"Interrupt Management\Affinity Policy");
+			if (affinityKey != null)
+			{
+				interruptPolicy = Convert.ToUInt32(affinityKey.GetValue("DevicePolicy") ?? 0);
+				interruptPriority = Convert.ToUInt32(affinityKey.GetValue("DevicePriority") ?? 0);
+				if (affinityKey.GetValue("AssignmentSetOverride") is byte[] bytes && bytes.Length > 0)
+				{
+					byte[] full = new byte[8];
+					Array.Copy(bytes, full, Math.Min(bytes.Length, 8));
+					assignmentSetOverride = BitConverter.ToUInt64(full, 0);
+				}
+			}
+		}
+
+		return new Settings(
+			msiMode == 1 ? Msi.On : Msi.Off,
+			msiLimit,
+			(InterruptPriority)interruptPriority,
+			(InterruptPolicy)interruptPolicy,
+			assignmentSetOverride);
+	}
+
+	public static void SetSettings(Device device, Settings settings)
+	{
+		Settings current = GetSettings(device);
+		ulong effectiveMask = settings.InterruptPolicy == InterruptPolicy.SpecifiedProcessors ? settings.AssignmentSetOverride : 0;
+		bool msiChanged = current.MsiMode != settings.MsiMode || current.MsiLimit != settings.MsiLimit;
+		bool affinityChanged = current.InterruptPolicy != settings.InterruptPolicy || current.InterruptPriority != settings.InterruptPriority || current.AssignmentSetOverride != effectiveMask;
+
+		if (!msiChanged && !affinityChanged)
+			return;
+
+		using RegistryKey? devParamsKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{device.InstanceId}\Device Parameters", true);
+		if (devParamsKey == null)
+			return;
+
+		if (msiChanged)
+		{
+			using RegistryKey interruptKey = devParamsKey.CreateSubKey("Interrupt Management");
+			using RegistryKey msiKey = interruptKey.CreateSubKey("MessageSignaledInterruptProperties");
+			msiKey.SetValue("MSISupported", (uint)settings.MsiMode, RegistryValueKind.DWord);
+
+			if (settings.MsiMode == Msi.Off || settings.MsiLimit == 0)
+				msiKey.DeleteValue("MessageNumberLimit", false);
+			else
+				msiKey.SetValue("MessageNumberLimit", settings.MsiLimit, RegistryValueKind.DWord);
+		}
+
+		if (affinityChanged)
+		{
+			if (settings.InterruptPolicy == InterruptPolicy.MachineDefault && settings.InterruptPriority == InterruptPriority.Undefined && effectiveMask == 0)
+			{
+				devParamsKey.OpenSubKey("Interrupt Management", true)?.DeleteSubKeyTree("Affinity Policy", false);
+			}
+			else
+			{
+				using RegistryKey affinityKey = devParamsKey.CreateSubKey("Interrupt Management").CreateSubKey("Affinity Policy");
+				affinityKey.SetValue("DevicePolicy", (uint)settings.InterruptPolicy, RegistryValueKind.DWord);
+
+				if (settings.InterruptPolicy == InterruptPolicy.SpecifiedProcessors)
+				{
+					byte[] bytes = BitConverter.GetBytes(effectiveMask);
+					int length = bytes.Length;
+					while (length > 1 && bytes[length - 1] == 0)
+						length--;
+
+					byte[] trimmed = new byte[length];
+					Array.Copy(bytes, trimmed, length);
+					affinityKey.SetValue("AssignmentSetOverride", trimmed, RegistryValueKind.Binary);
+				}
+				else
+					affinityKey.DeleteValue("AssignmentSetOverride", false);
+
+				if (settings.InterruptPriority == InterruptPriority.Undefined)
+					affinityKey.DeleteValue("DevicePriority", false);
+				else
+					affinityKey.SetValue("DevicePriority", (uint)settings.InterruptPriority, RegistryValueKind.DWord);
+			}
+		}
+
+		if (device.Category == DeviceCategory.NetworkAdapter && NetworkHelper.GetAdapter(device).DriverType == DriverType.NDIS)
+			SetRss(device, settings.InterruptPolicy, effectiveMask);
+	}
+
+	public static List<int> GetInterruptRequests(Device device)
+	{
+		var requests = new List<int>();
+
+		unsafe
+		{
+			fixed (char* pId = device.InstanceId)
+			{
+				if (PInvoke.CM_Locate_DevNode(out uint devInst, pId, CM_LOCATE_DEVNODE_FLAGS.CM_LOCATE_DEVNODE_NORMAL) != CONFIGRET.CR_SUCCESS)
+					return requests;
+
+				foreach (CM_LOG_CONF confType in new[] { CM_LOG_CONF.ALLOC_LOG_CONF, CM_LOG_CONF.FILTERED_LOG_CONF, CM_LOG_CONF.BASIC_LOG_CONF })
+				{
+					if (PInvoke.CM_Get_First_Log_Conf(out nuint logConf, devInst, confType) != CONFIGRET.CR_SUCCESS)
+						continue;
+
+					try
+					{
+						nuint resDes = 0;
+						nuint current = logConf;
+						while (PInvoke.CM_Get_Next_Res_Des(&resDes, current, (CM_RESTYPE)4, null, 0) == CONFIGRET.CR_SUCCESS)
+						{
+							if (current != logConf)
+								PInvoke.CM_Free_Res_Des_Handle(current);
+							current = resDes;
+
+							uint dataSize;
+							if (PInvoke.CM_Get_Res_Des_Data_Size(&dataSize, resDes, 0) == CONFIGRET.CR_SUCCESS && dataSize >= 16)
+							{
+								byte[] data = new byte[dataSize];
+								fixed (byte* pData = data)
+								{
+									if (PInvoke.CM_Get_Res_Des_Data(resDes, pData, dataSize, 0) == CONFIGRET.CR_SUCCESS)
+										requests.Add(BitConverter.ToInt32(data, 12));
+								}
+							}
+						}
+
+						if (current != logConf)
+							PInvoke.CM_Free_Res_Des_Handle(current);
+					}
+					finally
+					{
+						PInvoke.CM_Free_Log_Conf_Handle(logConf);
+					}
+
+					if (requests.Count > 0)
+						return requests;
+				}
+			}
+		}
+
+		return requests;
+	}
+
+	public static void Optimize()
+	{
+		Dictionary<DeviceCategory, ulong> masks = GetOptimizedMasks();
+		if (masks.Count == 0)
+			return;
+
+		foreach (DeviceCategory category in masks.Keys)
+		{
+			foreach (Device device in DevicesHelper.GetDevices(category))
+			{
+				Settings settings = GetSettings(device);
+				Capabilities capabilities = GetCapabilities(device);
+				if (GetOptimizedSettings(device, settings, capabilities, masks) is not { } optimized || optimized == settings)
+					continue;
+
+				SetSettings(device, optimized);
+				DevicesHelper.Restart(device);
 			}
 		}
 	}
 
-	private static ulong GetCoreMask(CpuCore core) => core.Threads.Aggregate(0UL, (mask, t) => mask | t.BitMask);
-
-	private static ApplyResult ApplyAffinityOnly(List<DeviceInfo> devices, ulong assignmentSetOverride, DeviceType deviceType)
+	private static Settings? GetOptimizedSettings(Device device, Settings settings, Capabilities capabilities, Dictionary<DeviceCategory, ulong>? masks = null)
 	{
-		var result = new ApplyResult();
-		var changedDevices = new List<DeviceInfo>();
+		if (!capabilities.SupportsInterrupts)
+			return null;
 
-		foreach (DeviceInfo device in devices)
+		masks ??= GetOptimizedMasks();
+		if (!masks.TryGetValue(device.Category, out ulong mask))
+			return null;
+
+		uint limit = settings.MsiLimit;
+		if (!(device.Category == DeviceCategory.NetworkAdapter && NetworkHelper.GetAdapter(device).DriverType == DriverType.NDIS))
 		{
-			bool msiChanged = device.MsiSupported != 1;
-			bool affinityChanged = device.DevicePolicy != 4 || device.AssignmentSetOverride != assignmentSetOverride;
+			limit = Math.Max(settings.MsiLimit, (uint)System.Numerics.BitOperations.PopCount(mask));
 
-			if (msiChanged)
-			{
-				uint msiLimit = device.MaxMsiLimit > 0 ? device.MaxMsiLimit : 1;
-				DeviceHelper.SetMSIMode(device.PnpDeviceId, true, msiLimit);
-				device.MsiSupported = 1;
-				device.MsiLimit = msiLimit;
-			}
-
-			if (affinityChanged)
-			{
-				DeviceHelper.SetAffinityPolicy(device.PnpDeviceId, 4, 0, assignmentSetOverride);
-
-				device.DevicePolicy = 4;
-				device.DevicePriority = 0;
-				device.AssignmentSetOverride = assignmentSetOverride;
-			}
-
-			if (msiChanged || affinityChanged)
-			{
-				if (!changedDevices.Contains(device))
-					changedDevices.Add(device);
-			}
-
-			if (deviceType == DeviceType.NIC && device.DriverType == NicDriverType.NDIS && assignmentSetOverride != 0)
-				DeviceHelper.SetRSS(device, assignmentSetOverride);
+			if (capabilities.MaxMsiLimit > 0)
+				limit = Math.Min(limit, capabilities.MaxMsiLimit);
 		}
 
-		result.ChangedDevices = changedDevices;
-		result.Success = changedDevices.Count > 0;
-		result.NeedsRestart = changedDevices.Count > 0;
+		return new Settings(Msi.On, limit, InterruptPriority.Undefined, InterruptPolicy.SpecifiedProcessors, mask);
+	}
 
-		return result;
+	private static Dictionary<DeviceCategory, ulong> GetOptimizedMasks()
+	{
+		CpuTopology topology = CpuHelper.GetTopology();
+		if (_optimizedMasks != null && ReferenceEquals(_maskTopology, topology))
+			return _optimizedMasks;
+
+		var masks = new Dictionary<DeviceCategory, ulong>();
+		List<CpuCore> pCores = [.. topology.PCores.Where(core => core.Threads.All(thread => thread.CppcRating?.Rank != 1))];
+		if (pCores.Count >= 4)
+		{
+			int cores = pCores.Count;
+			ulong nicMask, xhciMask, gpuMask, audioMask;
+
+			if (cores == 4)
+			{
+				audioMask = pCores[0].Threads.First().BitMask;
+				gpuMask = pCores[1].Threads.First().BitMask | pCores[2].Threads.First().BitMask;
+				xhciMask = pCores[3].Threads.First().BitMask;
+				nicMask = pCores[3].Threads.First().BitMask;
+			}
+			else
+			{
+				nicMask = pCores[cores - 1].Threads.First().BitMask;
+				xhciMask = pCores[cores - 2].Threads.First().BitMask;
+				gpuMask = pCores[cores - 3].Threads.First().BitMask | pCores[cores - 4].Threads.First().BitMask;
+				audioMask = pCores[cores - 5].Threads.First().BitMask;
+			}
+
+			masks[DeviceCategory.AudioController] = audioMask;
+			masks[DeviceCategory.Gpu] = gpuMask;
+			masks[DeviceCategory.Xhci] = xhciMask;
+			masks[DeviceCategory.NetworkAdapter] = nicMask;
+		}
+
+		_maskTopology = topology;
+		return _optimizedMasks = masks;
+	}
+
+	private static void SetRss(Device device, InterruptPolicy policy, ulong processorMask)
+	{
+		using RegistryKey? classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(device.RegistryPath["HKEY_LOCAL_MACHINE\\".Length..], true);
+		if (classKey?.GetValue("*PhysicalMediaType")?.ToString() != "14")
+			return;
+
+		(int BaseProcNumber, int MaxProcNumber, int CoreCount)? placement = policy == InterruptPolicy.SpecifiedProcessors ? GetRssPlacement(processorMask) : null;
+
+		if (placement is not { } rss)
+		{
+			classKey.SetValue("*RSS", "0", RegistryValueKind.String);
+			foreach (string key in new[] { "*RSSProfile", "*RssBaseProcGroup", "*RssBaseProcNumber", "*RssMaxProcNumber", "*MaxRssProcessors", "*NumRSSQueues" })
+				classKey.DeleteValue(key, false);
+			return;
+		}
+
+		IReadOnlyList<int> allowedQueues = NetworkHelper.GetMaxRssQueueCount(device);
+		int queues = allowedQueues.Where(count => count >= rss.CoreCount).DefaultIfEmpty(allowedQueues.Max()).Min();
+
+		classKey.SetValue("*RSS", "1", RegistryValueKind.String);
+		classKey.SetValue("*RSSProfile", "4", RegistryValueKind.String);
+		classKey.SetValue("*RssBaseProcGroup", "0", RegistryValueKind.String);
+		classKey.SetValue("*RssBaseProcNumber", rss.BaseProcNumber.ToString(), RegistryValueKind.String);
+		classKey.SetValue("*RssMaxProcNumber", rss.MaxProcNumber.ToString(), RegistryValueKind.String);
+		classKey.SetValue("*MaxRssProcessors", queues.ToString(), RegistryValueKind.String);
+		classKey.SetValue("*NumRSSQueues", queues.ToString(), RegistryValueKind.String);
+	}
+
+	private static (int BaseProcNumber, int MaxProcNumber, int CoreCount)? GetRssPlacement(ulong processorMask)
+	{
+		if (processorMask == 0)
+			return null;
+
+		CpuTopology topology = CpuHelper.GetTopology();
+		List<(int Min, int Max)> selected = [.. topology.PCores.Concat(topology.ECores)
+			.Where(core => core.Threads.Any(thread => (processorMask & thread.BitMask) != 0))
+			.Select(core => (Min: core.Threads.Min(thread => thread.LogicalProcessorIndex), Max: core.Threads.Max(thread => thread.LogicalProcessorIndex)))
+			.OrderBy(core => core.Min)];
+
+		if (selected.Count == 0 || selected.Any(core => core.Max > 63))
+			return null;
+
+		int baseProcNumber = selected[0].Min;
+		int maxProcNumber = selected[^1].Max;
+		if (selected.Sum(core => core.Max - core.Min + 1) != maxProcNumber - baseProcNumber + 1)
+			return null;
+
+		return (baseProcNumber, maxProcNumber, selected.Count);
 	}
 }

@@ -10,7 +10,6 @@ public partial class ReadWriteHelper : IDisposable
 	{
 	}
 
-	// MSR - WinRing0 removed; stubs until replacement driver is integrated
 	public static bool ReadMsr(uint index, out ulong value)
 	{
 		value = 0;
@@ -22,7 +21,6 @@ public partial class ReadWriteHelper : IDisposable
 		return false;
 	}
 
-	// PMC - WinRing0 removed; stubs until replacement driver is integrated
 	public static ulong ReadPmc(uint index)
 	{
 		return 0;
@@ -33,7 +31,6 @@ public partial class ReadWriteHelper : IDisposable
 		return 0;
 	}
 
-	// PCI - WinRing0 removed; stubs until replacement driver is integrated
 	public static bool ReadPci(uint bus, uint dev, uint func, byte offset, int size, out uint value)
 	{
 		value = 0;
@@ -75,7 +72,6 @@ public partial class ReadWriteHelper : IDisposable
 		uint.TryParse(parts[2], System.Globalization.NumberStyles.HexNumber, null, out func);
 	}
 
-	// IO Port - WinRing0 removed; stubs until replacement driver is integrated
 	public static uint ReadIo(ushort port, int size)
 	{
 		return 0;
@@ -86,7 +82,7 @@ public partial class ReadWriteHelper : IDisposable
 	}
 
 	// Physical Memory
-	public unsafe bool ReadMemory(ulong address, uint length, byte[] output)
+	public static unsafe bool ReadMemory(ulong address, uint length, byte[] output)
 	{
 		if (length == 0 || output.Length < length)
 			return false;
@@ -117,7 +113,7 @@ public partial class ReadWriteHelper : IDisposable
 		}
 	}
 
-	public unsafe bool WriteMemory(ulong address, byte[] buffer)
+	public static unsafe bool WriteMemory(ulong address, byte[] buffer)
 	{
 		ulong baseAddress = address & ~0xFFFUL;
 		uint extra = (uint)(address - baseAddress);
@@ -156,9 +152,10 @@ public partial class ReadWriteHelper : IDisposable
 		return false;
 	}
 
-	public bool WriteMemory32(ulong address, uint value)
+	public void WriteMemory32(ulong address, uint value)
 	{
-		return WriteMemory(address, BitConverter.GetBytes(value));
+		if (WriteMemory(address, BitConverter.GetBytes(value)) == false)
+			throw new InvalidOperationException($"Failed to write memory address 0x{address:X}");
 	}
 
 	public static ulong GetBits(ulong value, string bitRange)

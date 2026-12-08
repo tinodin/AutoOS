@@ -6,9 +6,10 @@
 	xmlns:converters="using:CommunityToolkit.WinUI.Converters"
 	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
 	xmlns:dev="using:DevWinUI"
-	xmlns:local="using:AutoOS"
+	xmlns:local="using:AutoOS.App"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-	xmlns:models="using:AutoOS.Core.Data.Models.Device"
+	xmlns:models="using:AutoOS.Core.Data.Models.Devices"
+	xmlns:appmodels="using:AutoOS.App.Data.Models"
 	xmlns:views="using:AutoOS.App.Views"
 	mc:Ignorable="d">
 	<Page.Resources>
@@ -32,21 +33,12 @@
 				Margin="{ThemeResource ContentPageMargin}"
 				Padding="{ThemeResource ContentPagePadding}"
 				dev:PanelAttach.ChildrenTransitions="Default">
-				<dev:SettingsGroup Description="Toggle Services &amp; Drivers required for Bluetooth functionality." Header="Bluetooth">
-					<dev:SettingsGroup.HeaderIcon>
-						<FontIcon Foreground="{ThemeResource SystemAccentColor}" Glyph="&#xE702;" />
-					</dev:SettingsGroup.HeaderIcon>
-					<dev:SettingsGroup.Content>
-						<ToggleSwitch x:Name="Bluetooth" Toggled="Bluetooth_Toggled" />
-					</dev:SettingsGroup.Content>
-				</dev:SettingsGroup>
-				<StackPanel x:Name="BluetoothInfo" Margin="4,8,4,0" />
 				<ItemsRepeater
 					x:Name="XhciRepeater"
 					Margin="0,0,0,28"
-					ItemsSource="{x:Bind XHCIs, Mode=OneWay}">
+					ItemsSource="{x:Bind ViewModel.Controllers, Mode=OneWay}">
 					<ItemsRepeater.ItemTemplate>
-						<DataTemplate x:DataType="models:DeviceInfo">
+						<DataTemplate x:DataType="appmodels:XhciController">
 							<StackPanel>
 								<dev:SettingsGroup Description="{x:Bind Location, Mode=OneWay}" Header="{x:Bind FriendlyName, Mode=OneWay}">
 									<dev:SettingsGroup.HeaderIcon>
@@ -57,13 +49,12 @@
 											<StackPanel Orientation="Horizontal">
 												<ToggleSwitch
 													DataContext="{x:Bind}"
-													IsOn="{x:Bind IsActive, Mode=TwoWay}"
+													IsOn="{x:Bind IsInterruptModerationEnabled, Mode=TwoWay}"
 													Toggled="IMOD_Toggled" />
 											</StackPanel>
 										</dev:SettingsCard>
 									</dev:SettingsGroup.Items>
 								</dev:SettingsGroup>
-								<StackPanel x:Name="DevicesInfo" Margin="4,8,4,0" />
 							</StackPanel>
 						</DataTemplate>
 					</ItemsRepeater.ItemTemplate>

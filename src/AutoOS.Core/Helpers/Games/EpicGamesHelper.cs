@@ -273,7 +273,7 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception fallbackEx)
 				{
-					LogHelper.LogError(fallbackEx, null, $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
+					LogHelper.LogError(fallbackEx, actionTitle: $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
 					return null!;
 				}
 			}
@@ -286,13 +286,13 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception)
 				{
-					LogHelper.LogError(new HttpRequestException($"Exchange request failed with status {response.StatusCode}"), null, $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
+					LogHelper.LogError(new HttpRequestException($"Exchange request failed with status {response.StatusCode}"), actionTitle: $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
 					return null!;
 				}
 
 				if (!response.IsSuccessStatusCode)
 				{
-					LogHelper.LogError(new HttpRequestException($"Exchange request failed with status {response.StatusCode}"), null, $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
+					LogHelper.LogError(new HttpRequestException($"Exchange request failed with status {response.StatusCode}"), actionTitle: $"Failed to exchange Epic Games token from both {exchangeUrl} and {exchangeFallbackUrl}");
 					return null!;
 				}
 			}
@@ -303,7 +303,7 @@ public static partial class EpicGamesHelper
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, null, "Failed to exchange Epic Games token");
+			LogHelper.LogError(ex, actionTitle: "Failed to exchange Epic Games token");
 			return null!;
 		}
 	}
@@ -348,7 +348,7 @@ public static partial class EpicGamesHelper
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, null, $"Failed to update Epic Games token from {authUrl}");
+			LogHelper.LogError(ex, actionTitle: $"Failed to update Epic Games token from {authUrl}");
 
 			try
 			{
@@ -356,7 +356,7 @@ public static partial class EpicGamesHelper
 			}
 			catch (Exception fallbackEx)
 			{
-				LogHelper.LogError(fallbackEx, null, $"Failed to update Epic Games token from both {authUrl} and {authFallbackUrl}");
+				LogHelper.LogError(fallbackEx, actionTitle: $"Failed to update Epic Games token from both {authUrl} and {authFallbackUrl}");
 				return null;
 			}
 		}
@@ -369,7 +369,7 @@ public static partial class EpicGamesHelper
 			}
 			catch (Exception ex)
 			{
-				LogHelper.LogError(ex, null, $"Failed to update Epic Games token from both {authUrl} and {authFallbackUrl}");
+				LogHelper.LogError(ex, actionTitle: $"Failed to update Epic Games token from both {authUrl} and {authFallbackUrl}");
 				return null;
 			}
 		}
@@ -378,7 +378,7 @@ public static partial class EpicGamesHelper
 
 		if (!response.IsSuccessStatusCode)
 		{
-			LogHelper.LogError(new HttpRequestException($"Token request to {response.RequestMessage?.RequestUri} failed with status {(int)response.StatusCode} {response.StatusCode}. Body: {responseBody}"), null, "Failed to update Epic Games token");
+			LogHelper.LogError(new HttpRequestException($"Token request to {response.RequestMessage?.RequestUri} failed with status {(int)response.StatusCode} {response.StatusCode}. Body: {responseBody}"), actionTitle: "Failed to update Epic Games token");
 			return null;
 		}
 
@@ -471,7 +471,7 @@ public static partial class EpicGamesHelper
 		}
 		catch (Exception ex)
 		{
-			LogHelper.LogError(ex, null, $"Failed to submit playtime to {url}");
+			LogHelper.LogError(ex, actionTitle: $"Failed to submit playtime to {url}");
 			return;
 		}
 
@@ -487,7 +487,7 @@ public static partial class EpicGamesHelper
 			}
 			catch (Exception ex)
 			{
-				LogHelper.LogError(ex, null, $"Failed to get playtime from {playTimeUrl}");
+				LogHelper.LogError(ex, actionTitle: $"Failed to get playtime from {playTimeUrl}");
 				return;
 			}
 
@@ -766,7 +766,7 @@ public static partial class EpicGamesHelper
 
 			if (AccessToken == null)
 			{
-				LogHelper.LogError(new UnauthorizedAccessException($"Failed to retrieve the Epic Games access token for {GetAccountData(ActiveEpicGamesAccountPath).DisplayName ?? "the active account"}. Check the Epic Games Launcher session."), null, "Failed to load Epic Games library");
+				LogHelper.LogError(new UnauthorizedAccessException($"Failed to retrieve the Epic Games access token for {GetAccountData(ActiveEpicGamesAccountPath).DisplayName ?? "the active account"}. Check the Epic Games Launcher session."), actionTitle: "Failed to load Epic Games library");
 				return [];
 			}
 
@@ -789,7 +789,7 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception ex)
 				{
-					LogHelper.LogError(ex, null, $"Failed to load library data from {url}");
+					LogHelper.LogError(ex, actionTitle: $"Failed to load library data from {url}");
 					break;
 				}
 
@@ -817,7 +817,7 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception fallbackEx)
 				{
-					LogHelper.LogError(fallbackEx, null, $"Failed to load build data from both {buildUrl} and {buildFallbackUrl}");
+					LogHelper.LogError(fallbackEx, actionTitle: $"Failed to load build data from both {buildUrl} and {buildFallbackUrl}");
 					buildResponse = null;
 				}
 			}
@@ -830,7 +830,7 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception fallbackEx)
 				{
-					LogHelper.LogError(fallbackEx, null, $"Failed to load build data from both {buildUrl} and {buildFallbackUrl}");
+					LogHelper.LogError(fallbackEx, actionTitle: $"Failed to load build data from both {buildUrl} and {buildFallbackUrl}");
 					buildResponse = null;
 				}
 			}
@@ -848,7 +848,7 @@ public static partial class EpicGamesHelper
 			}
 			catch (Exception ex)
 			{
-				LogHelper.LogError(ex, null, $"Failed to load playtime data from {playTimeUrl}");
+				LogHelper.LogError(ex, actionTitle: $"Failed to load playtime data from {playTimeUrl}");
 				playTimeResponse = null;
 			}
 
@@ -1042,7 +1042,7 @@ public static partial class EpicGamesHelper
 					if (string.IsNullOrEmpty(offerId))
 					{
 						if (catalogItemId != "6e563a2c0f5f46e3b4e88b5f4ed50cca")
-							LogHelper.LogError(new InvalidOperationException($"Failed to get offerId for {catalogItemId}"), null, $"Failed to get offerId for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}");
+							LogHelper.LogError(new InvalidOperationException($"Failed to get offerId for {catalogItemId}"), actionTitle: $"Failed to get offerId for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}");
 						return;
 					}
 
@@ -1074,7 +1074,7 @@ public static partial class EpicGamesHelper
 							catch (Exception fallbackEx)
 							{
 								if (fallbackEx is not OperationCanceledException oce || oce.CancellationToken != token)
-									LogHelper.LogError(fallbackEx, null, $"Failed to load manifest data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}, both {manifestUrl} and {manifestFallbackUrl}");
+									LogHelper.LogError(fallbackEx, actionTitle: $"Failed to load manifest data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}, both {manifestUrl} and {manifestFallbackUrl}");
 							}
 						}
 					})();
@@ -1094,7 +1094,7 @@ public static partial class EpicGamesHelper
 							catch (Exception fallbackEx)
 							{
 								if (fallbackEx is not OperationCanceledException oce || oce.CancellationToken != token)
-									LogHelper.LogError(fallbackEx, null, $"Failed to load offer data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {offerId}, both {offerUrl} and {offerFallbackUrl}");
+									LogHelper.LogError(fallbackEx, actionTitle: $"Failed to load offer data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {offerId}, both {offerUrl} and {offerFallbackUrl}");
 							}
 						}
 					})();
@@ -1118,7 +1118,7 @@ public static partial class EpicGamesHelper
 						}
 						catch (Exception ex)
 						{
-							LogHelper.LogError(ex, null, $"Failed to load rating data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogNamespace}");
+							LogHelper.LogError(ex, actionTitle: $"Failed to load rating data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogNamespace}");
 						}
 					})();
 
@@ -1131,7 +1131,7 @@ public static partial class EpicGamesHelper
 						}
 						catch (Exception ex)
 						{
-							LogHelper.LogError(ex, null, $"Failed to load product offer data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {productId}, {offerId}, {productOfferUrl}");
+							LogHelper.LogError(ex, actionTitle: $"Failed to load product offer data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {productId}, {offerId}, {productOfferUrl}");
 						}
 					})();
 
@@ -1144,7 +1144,7 @@ public static partial class EpicGamesHelper
 						}
 						catch (Exception ex)
 						{
-							LogHelper.LogError(ex, null, $"Failed to load age rating data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {offerId}, {ageRatingUrl}");
+							LogHelper.LogError(ex, actionTitle: $"Failed to load age rating data for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {offerId}, {ageRatingUrl}");
 						}
 					})();
 
@@ -1167,7 +1167,7 @@ public static partial class EpicGamesHelper
 					// get artifactid
 					string artifactId = (manifestEntry as JsonObject)?["releaseInfo"] is JsonArray releaseInfo && releaseInfo.Count > 0 ? (releaseInfo[0] as JsonObject)?["appId"]?.ToString() ?? "" : "";
 					if (string.IsNullOrEmpty(artifactId))
-						LogHelper.LogError(new InvalidOperationException($"Failed to get artifactId for {catalogItemId}"), null, $"Failed to get artifactId for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}");
+						LogHelper.LogError(new InvalidOperationException($"Failed to get artifactId for {catalogItemId}"), actionTitle: $"Failed to get artifactId for game {(itemJson as JsonObject)?["DisplayName"]?.ToString()}, {catalogItemId}");
 
 					// read playtime json data
 					int totalSeconds = playTimeData?.GetValueOrDefault(artifactId) ?? 0;
@@ -1428,7 +1428,7 @@ public static partial class EpicGamesHelper
 				}
 				catch (Exception ex)
 				{
-					LogHelper.LogError(ex, null);
+					LogHelper.LogError(ex);
 				}
 			});
 		}

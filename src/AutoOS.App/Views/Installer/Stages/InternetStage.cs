@@ -1,6 +1,7 @@
 using AutoOS.App.Views.Installer.Actions;
-using AutoOS.Core.Data.Models.Device;
-using AutoOS.Core.Helpers.Device;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Data.Models.Network;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Registry;
 using Microsoft.Win32;
 
@@ -25,7 +26,7 @@ public static class InternetStage
 			(@"Disabling ""Enable LMHOSTS lookup""", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\NetBT\Parameters", "EnableLMHOSTS", 0, RegistryValueKind.DWord), null),
 
 			// set txintdelay to 0
-			("Setting TxIntDelay to 0", async () => DeviceHelper.GetDevices(DeviceType.NIC).Where(d => Registry.LocalMachine.OpenSubKey(d.RegistryPath)?.GetValue("TxIntDelay") != null).ToList().ForEach(d => Registry.LocalMachine.OpenSubKey(d.RegistryPath, true)?.SetValue("TxIntDelay", 0, RegistryValueKind.DWord)), () => TxIntDelay == true),
+			("Setting TxIntDelay to 0", async () => DevicesHelper.GetDevices(DeviceCategory.NetworkAdapter).Where(d => Registry.LocalMachine.OpenSubKey(d.RegistryPath)?.GetValue("TxIntDelay") != null).ToList().ForEach(d => Registry.LocalMachine.OpenSubKey(d.RegistryPath, true)?.SetValue("TxIntDelay", 0, RegistryValueKind.DWord)), () => TxIntDelay == true),
 
 			// set "congestion control provider" to "bbr2"
 			(@"Setting ""Congestion Control Provider"" to ""BBR2""", async () => await Process.Start(new ProcessStartInfo { FileName = "netsh", Arguments = "int tcp set supplemental internet congestionprovider=bbr2", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), null),
@@ -41,13 +42,16 @@ public static class InternetStage
 			(@"Disabling ""Packet Coalescing Filter""", async () => await ProcessActions.RunPowerShell(@"Set-NetOffloadGlobalSetting -PacketCoalescingFilter Disabled"), null)
 		};
 
-		foreach (DeviceInfo adapter in DeviceHelper.GetDevices(DeviceType.NIC).Where(device => device.NicType is NicDeviceType.WiFi or NicDeviceType.LAN).ToList())
-		{
-			actions.Add(($@"Optimizing advanced network adapter settings for {adapter.FriendlyName}", async () => await Task.Run(() => Core.Helpers.Network.NetworkHelper.OptimizeAdapter(adapter)), null));
-			actions.Add(($@"Optimizing advanced network adapter settings for {adapter.FriendlyName}", async () => await Task.Delay(500), null));
-			actions.Add((@"Restarting " + adapter.FriendlyName, async () => await Task.Run(() => DeviceHelper.RestartDevice(adapter)), null));
+		List<Device> adapters = DevicesHelper.GetDevices(DeviceCategory.NetworkAdapter);
+		var adapterInfos = adapters.ToDictionary(adapter => adapter.InstanceId, adapter => Core.Helpers.Network.NetworkHelper.GetAdapter(adapter));
 
-			if (adapter.IsActive)
+		foreach (Device adapter in adapters.Where(device => adapterInfos[device.InstanceId].Type is AdapterType.WiFi or AdapterType.Ethernet).ToList())
+		{
+			actions.Add(($@"Optimizing advanced network adapter settings for {adapter.FriendlyName}", async () => await Task.Run(() => Core.Helpers.Network.NetworkHelper.Optimize(adapter)), null));
+			actions.Add(($@"Optimizing advanced network adapter settings for {adapter.FriendlyName}", async () => await Task.Delay(500), null));
+			actions.Add((@"Restarting " + adapter.FriendlyName, async () => await Task.Run(() => DevicesHelper.Restart(adapter)), null));
+
+			if (adapterInfos[adapter.InstanceId].IsActive)
 				actions.Add(("Waiting for internet connection to reestablish", async () => await ProcessActions.RunConnectionCheck(), null));
 		}
 

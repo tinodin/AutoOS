@@ -59,7 +59,10 @@ public class ProgressButtonReporter(ProgressButton progressButton) : IStatusRepo
 		}, null);
 	}
 
-	public void SetTitle(string title) { }
+	public void SetTitle(string title)
+	{
+		_uiContext?.Post(_ => _progressButton.CheckedContent = title, null);
+	}
 }
 
 public class UpdateDialogReporter(UpdateDialog updateDialog) : IStatusReporter

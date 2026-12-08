@@ -1,282 +1,63 @@
-using System.ServiceProcess;
 using AutoOS.App.Common;
-using AutoOS.App.Helpers.Xaml;
-using AutoOS.App.Views.Installer.Actions;
-using AutoOS.Core.Data.Models.Device;
-using AutoOS.Core.Data.Models.GPU;
-using AutoOS.Core.Helpers.Device;
-using AutoOS.Core.Helpers.GPU;
-using AutoOS.Core.Helpers.Registry;
-using AutoOS.Core.Helpers.Scheduling;
+using AutoOS.App.Data.Models.GPU;
+using AutoOS.App.ViewModels;
+using CommunityToolkit.Mvvm.DependencyInjection;
+using DevWinUI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.Win32;
 using Microsoft.Windows.Storage.Pickers;
-using Windows.Storage;
 
 namespace AutoOS.App.Views.Settings;
 
 public sealed partial class GraphicsPage : Page
 {
-	private readonly ApplicationDataContainer localSettings = ApplicationData.Current.LocalSettings;
+	public GraphicsPageViewModel ViewModel { get; } = Ioc.Default.GetRequiredService<GraphicsPageViewModel>();
 
-	private bool isInitializingECCState = true;
-	private bool isInitializingGspFirmwareState = true;
-	private bool isInitializingHDCPState = true;
-	private bool isInitializingHDMIDPAudioState = true;
-	private bool isInitializingOBSState = true;
-	public ObservableCollection<GpuInfo> GPUs { get; } = [];
+	private bool isInitializing = true;
+
 	public GraphicsPage()
 	{
 		InitializeComponent();
-		GetGpus();
-		GetOBSState();
 		Loaded += GraphicsPage_Loaded;
 	}
 
-	private async void GraphicsPage_Loaded(object sender, RoutedEventArgs e)
+	private void GraphicsPage_Loaded(object sender, RoutedEventArgs e)
 	{
-		isInitializingECCState = false;
-		isInitializingGspFirmwareState = false;
-		isInitializingHDCPState = false;
-		isInitializingHDMIDPAudioState = false;
+		ViewModel.LoadGpus();
+		isInitializing = false;
 	}
 
-	public void GetGpus()
+	private void ProgressButton_Loaded(object sender, RoutedEventArgs e)
 	{
-		List<GpuInfo> detectedGpus = GpuHelper.GetGPUs();
-		detectedGpus = [.. detectedGpus.OrderBy(g => g.Location)];
-		GPUs.Clear();
-
-		foreach (GpuInfo gpu in detectedGpus)
-		{
-			GPUs.Add(gpu);
-
-			if (!gpu.IsInstalled)
-			{
-				if (localSettings.Values.TryGetValue($"ECC_{gpu.PnPDeviceId}", out object? ecc))
-					gpu.ECC = Convert.ToBoolean(ecc);
-
-				if (localSettings.Values.TryGetValue($"GspFirmware_{gpu.PnPDeviceId}", out object? gspfirmware))
-					gpu.GspFirmware = Convert.ToBoolean(gspfirmware);
-
-				if (localSettings.Values.TryGetValue($"HDCP_{gpu.PnPDeviceId}", out object? hdcp))
-					gpu.HDCP = Convert.ToBoolean(hdcp);
-
-				if (localSettings.Values.TryGetValue($"HDMIDPAudio_{gpu.PnPDeviceId}", out object? hdmidpaudio))
-					gpu.HDMIDPAudio = Convert.ToBoolean(hdmidpaudio);
-			}
-		}
-	}
-
-	private async void ProgressButton_Loaded(object sender, RoutedEventArgs e)
-	{
-		var progressButton = (ProgressButton)sender;
-		progressButton.IsChecked = true;
+		((ProgressButton)sender).IsChecked = true;
 	}
 
 	private async void ProgressButton_Checked(object sender, RoutedEventArgs e)
 	{
-
-		string? newestVersion = null;
-		string? newestDownloadUrl = null;
-
 		var progressButton = (ProgressButton)sender;
-		var gpu = (GpuInfo)progressButton.DataContext;
+		var gpu = (GpuState)progressButton.DataContext;
 
 		progressButton.IsHitTestVisible = false;
+		progressButton.CheckedContent = gpu.HasDriver ? "Checking for updates..." : "Checking for latest version...";
 
 		try
 		{
-			// update logic
-			if (progressButton.Content?.ToString()?.Contains("Update to") == true)
+			bool completed = await ViewModel.OnProgressButtonCheckedAsync(gpu, new ProgressButtonReporter(progressButton));
+
+			if (completed == false)
 			{
-				if (new ServiceController("Beep").Status == ServiceControllerStatus.Running)
-				{
-					// save affinity
-					Dictionary<string, DeviceInfo> savedConfig = SaveAffinity();
-
-					// close obs studio
-					if (Process.GetProcessesByName("obs64").Length > 0)
-					{
-						foreach (Process process in Process.GetProcessesByName("obs64"))
-						{
-							process.Kill();
-							await process.WaitForExitAsync();
-						}
-					}
-
-					switch (gpu.VendorId)
-					{
-						case "10de":
-							(newestVersion, newestDownloadUrl) = await NvidiaHelper.CheckUpdate(gpu);
-							var nvidiaActions = NvidiaHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(NvidiaHelper.TweakActions(gpu, newestVersion ?? "")).ToList();
-							await RunActions(progressButton, nvidiaActions);
-							break;
-						case "1002":
-							(newestVersion, newestDownloadUrl) = await AmdHelper.CheckUpdate(gpu);
-							var amdActions = AmdHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(AmdHelper.TweakActions(gpu)).ToList();
-							await RunActions(progressButton, amdActions);
-							break;
-						case "8086":
-							(newestVersion, newestDownloadUrl) = await IntelHelper.CheckUpdate(gpu);
-							var intelActions = IntelHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(IntelHelper.TweakActions(gpu)).ToList();
-							await RunActions(progressButton, intelActions);
-							break;
-					}
-
-					// reapply affinity
-					await ReapplyAffinity(savedConfig, progressButton);
-
-					// apply profile
-					if (File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) && Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")) && Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")).Any(file => !file.EndsWith("MSIAfterburner.cfg", StringComparison.OrdinalIgnoreCase)))
-					{
-						await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-					}
-
-					// launch obs studio
-					if (!(localSettings.Values["OBS"] as int? == 0) && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe")))
-					{
-						ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-						Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-					}
-				}
-				else
-				{
-					progressButton.IsChecked = false;
-
-					var dialog = new ContentDialog
-					{
-						Title = "Services & Drivers are disabled",
-						Content = "Please enable Services & Drivers before updating.",
-						CloseButtonText = "OK",
-						DefaultButton = ContentDialogButton.Close,
-						XamlRoot = App.MainWindow.Content.XamlRoot
-					};
-					await dialog.ShowAsync();
-				}
-
 				progressButton.IsChecked = false;
-				return;
-			}
-			// install logic
-			else if (progressButton.Content?.ToString()?.Contains("Install") == true)
-			{
-				if (new ServiceController("Beep").Status == ServiceControllerStatus.Running)
+
+				var dialog = new ContentDialog
 				{
-					// close obs studio
-					if (Process.GetProcessesByName("obs64").Length > 0)
-					{
-						foreach (Process process in Process.GetProcessesByName("obs64"))
-						{
-							process.Kill();
-							await process.WaitForExitAsync();
-						}
-					}
-
-					bool wasInstalled = gpu.IsInstalled;
-
-					switch (gpu.VendorId)
-					{
-						case "10de":
-							(newestVersion, newestDownloadUrl) = await NvidiaHelper.CheckUpdate(gpu);
-							var nvidiaActions = NvidiaHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(NvidiaHelper.TweakActions(gpu, newestVersion ?? "")).ToList();
-							await RunActions(progressButton, nvidiaActions);
-							break;
-						case "1002":
-							(newestVersion, newestDownloadUrl) = await AmdHelper.CheckUpdate(gpu);
-							var amdActions = AmdHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(AmdHelper.TweakActions(gpu)).ToList();
-							await RunActions(progressButton, amdActions);
-							break;
-						case "8086":
-							(newestVersion, newestDownloadUrl) = await IntelHelper.CheckUpdate(gpu);
-							var intelActions = IntelHelper.InstallActions(gpu, newestVersion ?? "", newestDownloadUrl ?? "", new ProgressButtonReporter(progressButton)).Concat(IntelHelper.TweakActions(gpu)).ToList();
-							await RunActions(progressButton, intelActions);
-							break;
-					}
-
-					if (!wasInstalled)
-					{
-						DeviceInfo? deviceInfo = DeviceHelper.GetDevices(DeviceType.GPU).FirstOrDefault(device => device.PnpDeviceId == gpu.PnPDeviceId);
-						if (deviceInfo != null)
-						{
-							await SchedulingHelper.OptimizeAffinities(deviceInfo);
-						}
-					}
-
-					// apply profile
-					if (File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) && Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")) && Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")).Any(file => !file.EndsWith("MSIAfterburner.cfg", StringComparison.OrdinalIgnoreCase)))
-					{
-						await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-					}
-
-					// launch obs studio
-					if (!(localSettings.Values["OBS"] as int? == 0) && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe")))
-					{
-						ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-						Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-					}
-				}
-				else
-				{
-					progressButton.IsChecked = false;
-
-					var dialog = new ContentDialog
-					{
-						Title = "Services & Drivers are disabled",
-						Content = "Please enable Services & Drivers before installing.",
-						CloseButtonText = "OK",
-						DefaultButton = ContentDialogButton.Close,
-						XamlRoot = App.MainWindow.Content.XamlRoot
-					};
-					await dialog.ShowAsync();
-				}
-
-				progressButton.IsChecked = false;
-				return;
+					Title = "Services & Drivers are disabled",
+					Content = $"Please enable Services & Drivers before {(gpu.HasDriver ? "updating" : "installing")}.",
+					CloseButtonText = "OK",
+					DefaultButton = ContentDialogButton.Close,
+					XamlRoot = App.MainWindow.Content.XamlRoot
+				};
+				await dialog.ShowAsync();
 			}
-
-			// update check logic
-			progressButton.CheckedContent = gpu.IsInstalled ? "Checking for updates..." : "Checking for latest version...";
-
-			switch (gpu.VendorId)
-			{
-				case "10de":
-					(newestVersion, newestDownloadUrl) = await NvidiaHelper.CheckUpdate(gpu);
-					break;
-				case "1002":
-					(newestVersion, newestDownloadUrl) = await AmdHelper.CheckUpdate(gpu);
-					break;
-				case "8086":
-					(newestVersion, newestDownloadUrl) = await IntelHelper.CheckUpdate(gpu);
-					break;
-			}
-
-			if (gpu.IsInstalled)
-			{
-				await Task.Delay(500);
-
-				string currentVersion = gpu.CurrentVersion;
-
-				if (Version.TryParse(newestVersion, out Version? newestVer) && Version.TryParse(currentVersion, out Version? currentVer) && newestVer > currentVer)
-				{
-					progressButton.Content = $"Update to {newestVersion}";
-				}
-				else
-				{
-					progressButton.Content = "No updates available";
-				}
-			}
-			else if (!gpu.IsInstalled)
-			{
-				await Task.Delay(500);
-
-				progressButton.Content = $"Install {newestVersion}";
-			}
-		}
-		catch
-		{
-			progressButton.Content = "Failed to check for updates";
 		}
 		finally
 		{
@@ -285,743 +66,79 @@ public sealed partial class GraphicsPage : Page
 		}
 	}
 
-	public static async Task RunActions(ProgressButton progressButton, List<(string Title, Func<Task> Action, Func<bool>? Condition)> actions)
-	{
-		if (actions == null || actions.Count == 0)
-			return;
-
-		var filteredActions = actions.Where(a => a.Condition == null || a.Condition()).ToList();
-		if (filteredActions.Count == 0)
-			return;
-
-		List<Func<Task>> currentGroup = [];
-		string previousTitle = string.Empty;
-
-		foreach ((string? title, Func<Task> action, Func<bool>? _) in filteredActions)
-		{
-			if (!string.IsNullOrEmpty(previousTitle) && previousTitle != title && currentGroup.Count > 0)
-			{
-				progressButton.CheckedContent = previousTitle;
-
-				foreach (Func<Task> groupedAction in currentGroup)
-				{
-					await groupedAction();
-				}
-
-				currentGroup.Clear();
-				await Task.Delay(250);
-			}
-
-			currentGroup.Add(action);
-			previousTitle = title;
-		}
-
-		if (currentGroup.Count > 0)
-		{
-			progressButton.CheckedContent = previousTitle;
-			foreach (Func<Task> groupedAction in currentGroup)
-			{
-				await groupedAction();
-			}
-			await Task.Delay(250);
-		}
-
-		progressButton.IsHitTestVisible = true;
-		progressButton.IsChecked = false;
-		progressButton.Content = "Checking for updates";
-		progressButton.IsChecked = true;
-	}
-
-	internal static Dictionary<string, DeviceInfo> SaveAffinity()
-	{
-		var deviceConfig = new Dictionary<string, DeviceInfo>();
-		List<DeviceInfo> gpuDevices = DeviceHelper.GetDevices(DeviceType.GPU);
-
-		foreach (DeviceInfo device in gpuDevices)
-		{
-			string deviceKey = !string.IsNullOrEmpty(device.PnpDeviceId) ? device.PnpDeviceId : device.DevObjName ?? string.Empty;
-			deviceConfig[deviceKey] = device;
-		}
-
-		return deviceConfig;
-	}
-
-	internal static async Task ReapplyAffinity(Dictionary<string, DeviceInfo> deviceConfig, ProgressButton progressButton)
-	{
-		if (deviceConfig == null || deviceConfig.Count == 0)
-			return;
-
-		progressButton.CheckedContent = "Reapplying GPU Affinity...";
-		await Task.Delay(500);
-
-		var changedDevices = new List<DeviceInfo>();
-		List<DeviceInfo> gpuDevicesAfterUpdate = DeviceHelper.GetDevices(DeviceType.GPU);
-
-		foreach (DeviceInfo device in gpuDevicesAfterUpdate)
-		{
-			string deviceKey = !string.IsNullOrEmpty(device.PnpDeviceId) ? device.PnpDeviceId : device.DevObjName ?? string.Empty;
-
-			if (!string.IsNullOrEmpty(deviceKey) && deviceConfig.TryGetValue(deviceKey, out DeviceInfo? savedDevice))
-			{
-				bool settingsChanged = device.DevicePolicy != savedDevice.DevicePolicy || device.DevicePriority != savedDevice.DevicePriority || device.AssignmentSetOverride != savedDevice.AssignmentSetOverride;
-
-				if (settingsChanged)
-				{
-					DeviceHelper.SetAffinityPolicy(device.PnpDeviceId, savedDevice.DevicePolicy, savedDevice.DevicePriority, savedDevice.AssignmentSetOverride);
-					changedDevices.Add(device);
-				}
-			}
-		}
-
-		if (changedDevices.Count > 0)
-		{
-			await DeviceHelper.RestartDevicesAsync(changedDevices);
-		}
-
-		progressButton.ClearValue(ProgressButton.CheckedContentProperty);
-	}
-
 	private async void ECC_Toggled(object sender, RoutedEventArgs e)
 	{
-		// return if still initializing
-		if (isInitializingECCState)
+		if (isInitializing)
 			return;
 
 		var toggleSwitch = (ToggleSwitch)sender;
-		var gpu = (GpuInfo)toggleSwitch.DataContext;
-		if (DependencyObjectHelpers.FindParent<StackPanel>(toggleSwitch)?.FindName("GpuInfo") is not StackPanel GpuInfo)
+		if (toggleSwitch.DataContext is not GpuState gpu)
 			return;
-		if (!gpu.IsInstalled)
-		{
-			localSettings.Values[$"ECC_{gpu.PnPDeviceId}"] = toggleSwitch.IsOn;
-			return;
-		}
 
-		// disable hittestvisible to avoid double-clicking
 		toggleSwitch.IsHitTestVisible = false;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		GpuInfo.Children.Add(new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Enabling Error Code Correction (ECC)..." : "Disabling Error Code Correction (ECC)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// toggle ecc
-		if (gpu.VendorId == "10de")
-		{
-			if (toggleSwitch.IsOn)
-			{
-				await RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, new ProcessStartInfo { FileName = "nvidia-smi.exe", Arguments = "-e 1", CreateNoWindow = true });
-				using RegistryKey? key = Registry.LocalMachine.OpenSubKey(gpu.RegistryPath["HKEY_LOCAL_MACHINE\\".Length..], writable: true);
-				key?.DeleteValue("RMEnableL1ECC", false);
-				key?.DeleteValue("RMEnableSMECC", false);
-				key?.DeleteValue("RMEnableSHMECC", false);
-				key?.DeleteValue("RMAssertOnEccErrors", false);
-			}
-			else
-			{
-				await RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, new ProcessStartInfo { FileName = "nvidia-smi.exe", Arguments = "-e 0", CreateNoWindow = true });
-				Registry.SetValue(gpu.RegistryPath, "RMEnableL1ECC", 0, RegistryValueKind.DWord);
-				Registry.SetValue(gpu.RegistryPath, "RMEnableSMECC", 0, RegistryValueKind.DWord);
-				Registry.SetValue(gpu.RegistryPath, "RMEnableSHMECC", 0, RegistryValueKind.DWord);
-				Registry.SetValue(gpu.RegistryPath, "RMAssertOnEccErrors", 0, RegistryValueKind.DWord);
-			}
-		}
-
-		// close obs studio
-		if (Process.GetProcessesByName("obs64").Length > 0)
-		{
-			foreach (Process process in Process.GetProcessesByName("obs64"))
-			{
-				process.Kill();
-				await process.WaitForExitAsync();
-			}
-		}
-
-		// delay
-		await Task.Delay(400);
-
-		// restart driver
-		await Process.Start(new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Applications", "CRU", "restart64.exe")) { Arguments = "/q" })!.WaitForExitAsync();
-
-		// apply profile
-		if (File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) && Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")) && Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")).Any(file => !file.EndsWith("MSIAfterburner.cfg", StringComparison.OrdinalIgnoreCase)))
-		{
-			await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-		}
-
-		// launch obs studio
-		if (!(localSettings.Values["OBS"] as int? == 0) && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe")))
-		{
-			ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-			Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-		}
-
-		// re-enable hittestvisible
+		await ViewModel.SetEccAsync(gpu, toggleSwitch.IsOn);
 		toggleSwitch.IsHitTestVisible = true;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Successfully enabled Error Code Correction (ECC)." : "Successfully disabled Error Code Correction (ECC).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		GpuInfo.Children.Add(infoBar);
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		GpuInfo.Children.Clear();
 	}
 
 	private async void GspFirmware_Toggled(object sender, RoutedEventArgs e)
 	{
-		// return if still initializing
-		if (isInitializingGspFirmwareState)
+		if (isInitializing)
 			return;
 
 		var toggleSwitch = (ToggleSwitch)sender;
-		var gpu = (GpuInfo)toggleSwitch.DataContext;
-		if (DependencyObjectHelpers.FindParent<StackPanel>(toggleSwitch)?.FindName("GpuInfo") is not StackPanel GpuInfo)
+		if (toggleSwitch.DataContext is not GpuState gpu)
 			return;
-		if (!gpu.IsInstalled)
-		{
-			localSettings.Values[$"GspFirmware_{gpu.PnPDeviceId}"] = toggleSwitch.IsOn;
-			return;
-		}
 
-		// disable hittestvisible to avoid double-clicking
 		toggleSwitch.IsHitTestVisible = false;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		GpuInfo.Children.Add(new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Enabling GPU System Processor (GSP) Firmware..." : "Disabling GPU System Processor (GSP) Firmware...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// toggle gsp firmware
-		if (gpu.VendorId == "10de")
-		{
-			if (toggleSwitch.IsOn)
-			{
-				Registry.SetValue(gpu.RegistryPath, "EnableGpuFirmware", 1, RegistryValueKind.DWord);
-				Registry.SetValue(gpu.RegistryPath, "EnableGpuFirmwareLogs", 0, RegistryValueKind.DWord);
-			}
-			else
-			{
-				using RegistryKey? key = Registry.LocalMachine.OpenSubKey(gpu.RegistryPath["HKEY_LOCAL_MACHINE\\".Length..], writable: true);
-				key?.DeleteValue("EnableGpuFirmware", false);
-				key?.DeleteValue("EnableGpuFirmwareLogs", false);
-			}
-		}
-
-		// close obs studio
-		if (Process.GetProcessesByName("obs64").Length > 0)
-		{
-			foreach (Process process in Process.GetProcessesByName("obs64"))
-			{
-				process.Kill();
-				await process.WaitForExitAsync();
-			}
-		}
-
-		// delay
-		await Task.Delay(400);
-
-		// restart driver
-		await Process.Start(new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Applications", "CRU", "restart64.exe")) { Arguments = "/q" })!.WaitForExitAsync();
-
-		// apply profile
-		if (File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) && Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")) && Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")).Any(file => !file.EndsWith("MSIAfterburner.cfg", StringComparison.OrdinalIgnoreCase)))
-		{
-			await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-		}
-
-		// launch obs studio
-		if (!(localSettings.Values["OBS"] as int? == 0) && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe")))
-		{
-			ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-			Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-		}
-
-		// re-enable hittestvisible
+		await ViewModel.SetGspFirmwareAsync(gpu, toggleSwitch.IsOn);
 		toggleSwitch.IsHitTestVisible = true;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Successfully enabled GPU System Processor (GSP) Firmware." : "Successfully disabled GPU System Processor (GSP) Firmware.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		GpuInfo.Children.Add(infoBar);
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		GpuInfo.Children.Clear();
 	}
 
 	private async void HDCP_Toggled(object sender, RoutedEventArgs e)
 	{
-		// return if still initializing
-		if (isInitializingHDCPState)
+		if (isInitializing)
 			return;
 
 		var toggleSwitch = (ToggleSwitch)sender;
-		var gpu = (GpuInfo)toggleSwitch.DataContext;
-		if (DependencyObjectHelpers.FindParent<StackPanel>(toggleSwitch)?.FindName("GpuInfo") is not StackPanel GpuInfo)
+		if (toggleSwitch.DataContext is not GpuState gpu)
 			return;
-		if (!gpu.IsInstalled)
-		{
-			localSettings.Values[$"HDCP_{gpu.PnPDeviceId}"] = toggleSwitch.IsOn;
-			return;
-		}
 
-		// disable hittestvisible to avoid double-clicking
 		toggleSwitch.IsHitTestVisible = false;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		GpuInfo.Children.Add(new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Enabling High-Bandwidth Digital Content Protection (HDCP)..." : "Disabling High-Bandwidth Digital Content Protection (HDCP)...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// toggle hdcp
-		if (gpu.VendorId == "10de")
-		{
-			if (toggleSwitch.IsOn)
-			{
-				Registry.SetValue(gpu.RegistryPath, "RMHdcpKeyglobZero", 0, RegistryValueKind.DWord);
-				using RegistryKey? key = Registry.LocalMachine.OpenSubKey(gpu.RegistryPath["HKEY_LOCAL_MACHINE\\".Length..], writable: true);
-				key?.DeleteValue("RmDisableHdcp22", false);
-			}
-			else
-			{
-				Registry.SetValue(gpu.RegistryPath, "RMHdcpKeyglobZero", 1, RegistryValueKind.DWord);
-				Registry.SetValue(gpu.RegistryPath, "RmDisableHdcp22", 1, RegistryValueKind.DWord);
-			}
-		}
-
-		// close obs studio
-		if (Process.GetProcessesByName("obs64").Length > 0)
-		{
-			foreach (Process process in Process.GetProcessesByName("obs64"))
-			{
-				process.Kill();
-				await process.WaitForExitAsync();
-			}
-		}
-
-		// delay
-		await Task.Delay(400);
-
-		// restart driver
-		await Process.Start(new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Applications", "CRU", "restart64.exe")) { Arguments = "/q" })!.WaitForExitAsync();
-
-		// apply profile
-		if (File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) && Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")) && Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles")).Any(file => !file.EndsWith("MSIAfterburner.cfg", StringComparison.OrdinalIgnoreCase)))
-		{
-			await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-		}
-
-		// launch obs studio
-		if (!(localSettings.Values["OBS"] as int? == 0) && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe")))
-		{
-			ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-			Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-		}
-
-		// re-enable hittestvisible
+		await ViewModel.SetHdcpAsync(gpu, toggleSwitch.IsOn);
 		toggleSwitch.IsHitTestVisible = true;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Successfully enabled High-Bandwidth Digital Content Protection (HDCP)." : "Successfully disabled High-Bandwidth Digital Content Protection (HDCP).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		GpuInfo.Children.Add(infoBar);
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		GpuInfo.Children.Clear();
 	}
 
 	private async void HDMIDPAudio_Toggled(object sender, RoutedEventArgs e)
 	{
-		// return if still initializing
-		if (isInitializingHDMIDPAudioState)
+		if (isInitializing)
 			return;
 
 		var toggleSwitch = (ToggleSwitch)sender;
-		var gpu = (GpuInfo)toggleSwitch.DataContext;
-		if (DependencyObjectHelpers.FindParent<StackPanel>(toggleSwitch)?.FindName("GpuInfo") is not StackPanel GpuInfo)
+		if (toggleSwitch.DataContext is not GpuState gpu)
 			return;
-		if (!gpu.IsInstalled)
-		{
-			localSettings.Values[$"HDMIDPAudio_{gpu.PnPDeviceId}"] = toggleSwitch.IsOn;
-			return;
-		}
 
-		// disable hittestvisible to avoid double-clicking
 		toggleSwitch.IsHitTestVisible = false;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		GpuInfo.Children.Add(new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Enabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio..." : "Disabling High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// toggle hdmi/dp audio
-		GpuHelper.ToggleHdmiDpAudio(gpu, toggleSwitch.IsOn);
-
-		// delay
-		await Task.Delay(500);
-
-		// re-enable hittestvisible
+		await ViewModel.SetHdmiDpAudioAsync(gpu, toggleSwitch.IsOn);
 		toggleSwitch.IsHitTestVisible = true;
-
-		// remove infobar
-		GpuInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = toggleSwitch.IsOn ? "Successfully enabled High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio." : "Successfully disabled High-Definition Multimedia Interface (HDMI)/DisplayPort (DP) Audio.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		GpuInfo.Children.Add(infoBar);
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		GpuInfo.Children.Clear();
 	}
 
 	private async void BrowseMsi_Click(object sender, RoutedEventArgs e)
 	{
-		// disable the button to avoid double-clicking
-		var senderButton = (Button)sender;
-		senderButton.IsEnabled = false;
-
-		// remove infobar
-		MsiAfterburnerInfo.Children.Clear();
-
-		// add infobar
-		MsiAfterburnerInfo.Children.Add(new InfoBar
-		{
-			Title = "Please select a MSI Afterburner profile (.cfg).",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// delay
-		await Task.Delay(300);
-
-		// launch file picker
 		var picker = new FileOpenPicker(XamlRoot.ContentIslandEnvironment.AppWindowId);
 		picker.FileTypeFilter.Add(".cfg");
 		PickFileResult? result = await picker.PickSingleFileAsync();
-		string? filePath = result?.Path;
 
-		if (!string.IsNullOrEmpty(filePath))
-		{
-			string fileContent = await File.ReadAllTextAsync(filePath);
-
-			if (fileContent.Contains("[Startup]"))
-			{
-				if (filePath.Contains(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles"), StringComparison.OrdinalIgnoreCase))
-				{
-					// re-enable the button
-					senderButton.IsEnabled = true;
-
-					// remove infobar
-					MsiAfterburnerInfo.Children.Clear();
-
-					// add infobar
-					MsiAfterburnerInfo.Children.Add(new InfoBar
-					{
-						Title = "The selected MSI Afterburner profile is already imported.",
-						IsClosable = false,
-						IsOpen = true,
-						Severity = InfoBarSeverity.Error,
-						Margin = new Thickness(0, 0, 0, 12)
-					});
-
-					// delay
-					await Task.Delay(2000);
-
-					// remove infobar
-					MsiAfterburnerInfo.Children.Clear();
-					return;
-				}
-
-				// re-enable the button
-				senderButton.IsEnabled = true;
-
-				// remove infobar
-				MsiAfterburnerInfo.Children.Clear();
-
-				// add infobar
-				MsiAfterburnerInfo.Children.Add(new InfoBar
-				{
-					Title = "Applying the MSI Afterburner profile...",
-					IsClosable = false,
-					IsOpen = true,
-					Severity = InfoBarSeverity.Informational,
-					Margin = new Thickness(0, 0, 0, 12)
-				});
-
-				// delay
-				await Task.Delay(300);
-
-				// delete old profiles
-				Directory.GetFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles"))
-				.Where(file => Path.GetFileName(file) != "MSIAfterburner.cfg")
-				.ToList()
-				.ForEach(File.Delete);
-
-				// import profile
-				File.Copy(filePath, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles", Path.GetFileName(filePath)), true);
-
-				// apply profile
-				await Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe")) { Arguments = "/Profile1 /q" })!.WaitForExitAsync();
-
-				// remove infobar
-				MsiAfterburnerInfo.Children.Clear();
-
-				// add infobar
-				MsiAfterburnerInfo.Children.Add(new InfoBar
-				{
-					Title = "Successfully applied the MSI Afterburner profile.",
-					IsClosable = false,
-					IsOpen = true,
-					Severity = InfoBarSeverity.Success,
-					Margin = new Thickness(0, 0, 0, 12)
-				});
-
-				// delay
-				await Task.Delay(2000);
-
-				// remove infobar
-				MsiAfterburnerInfo.Children.Clear();
-			}
-			else
-			{
-				// re-enable the button
-				senderButton.IsEnabled = true;
-
-				// remove infobar
-				MsiAfterburnerInfo.Children.Clear();
-
-				// add infobar
-				MsiAfterburnerInfo.Children.Add(new InfoBar
-				{
-					Title = "The selected file is not a valid MSI Afterburner profile.",
-					IsClosable = false,
-					IsOpen = true,
-					Severity = InfoBarSeverity.Error,
-					Margin = new Thickness(0, 0, 0, 12)
-				});
-
-				// delay
-				await Task.Delay(2000);
-
-				// remove infobar
-				MsiAfterburnerInfo.Children.Clear();
-				return;
-			}
-		}
-		else
-		{
-			// re-enable the button
-			senderButton.IsEnabled = true;
-
-			// remove infobar
-			MsiAfterburnerInfo.Children.Clear();
-		}
+		if (result?.Path is { } filePath)
+			await ViewModel.ImportMsiProfileAsync(filePath);
 	}
 
-	private async void LaunchMsi_Click(object sender, RoutedEventArgs e)
-	{
-		// remove infobar
-		MsiAfterburnerInfo.Children.Clear();
-
-		// add infobar
-		MsiAfterburnerInfo.Children.Add(new InfoBar
-		{
-			Title = "Launching MSI Afterburner...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// launch
-		Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "MSIAfterburner.exe"));
-
-		// delay
-		await Task.Delay(1000);
-
-		// remove infobar
-		MsiAfterburnerInfo.Children.Clear();
-
-		// add infobar
-		MsiAfterburnerInfo.Children.Add(new InfoBar
-		{
-			Title = "Successfully launched MSI Afterburner.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		MsiAfterburnerInfo.Children.Clear();
-	}
-
-	private void GetOBSState()
-	{
-		if (!localSettings.Values.TryGetValue("OBS", out object? value))
-		{
-			localSettings.Values["OBS"] = 0;
-		}
-		else
-		{
-			OBS.IsOn = (int)value == 1;
-		}
-
-		isInitializingOBSState = false;
-	}
+	private async void LaunchMsi_Click(object sender, RoutedEventArgs e) => await ViewModel.LaunchMsiAfterburnerAsync();
 
 	private async void OBS_Toggled(object sender, RoutedEventArgs e)
 	{
-		if (isInitializingOBSState)
+		if (isInitializing)
 			return;
 
-		// disable hittestvisible to avoid double-clicking
-		OBS.IsHitTestVisible = false;
-
-		// remove infobar
-		ObsStudioInfo.Children.Clear();
-
-		// add infobar
-		ObsStudioInfo.Children.Add(new InfoBar
-		{
-			Title = OBS.IsOn ? "Launching OBS Studio..." : "Closing OBS Studio...",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Informational,
-			Margin = new Thickness(0, 0, 0, 12)
-		});
-
-		localSettings.Values["OBS"] = OBS.IsOn ? 1 : 0;
-
-		if (OBS.IsOn)
-		{
-			// launch obs studio
-			ProcessActions.CleanDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", ".sentinel"));
-			Process.Start(new ProcessStartInfo { FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Arguments = "--disable-updater --startreplaybuffer --minimize-to-tray", WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit") });
-
-			// delay
-			await Task.Delay(1500);
-		}
-		else
-		{
-			// close obs studio
-			if (Process.GetProcessesByName("obs64").Length > 0)
-			{
-				foreach (Process process in Process.GetProcessesByName("obs64"))
-				{
-					process.Kill();
-					await process.WaitForExitAsync();
-				}
-			}
-
-			// delay
-			await Task.Delay(400);
-		}
-
-		// re-enable hittestvisible
-		OBS.IsHitTestVisible = true;
-
-		// remove infobar
-		ObsStudioInfo.Children.Clear();
-
-		// add infobar
-		var infoBar = new InfoBar
-		{
-			Title = OBS.IsOn ? "Successfully launched OBS Studio." : "Successfully closed OBS Studio.",
-			IsClosable = false,
-			IsOpen = true,
-			Severity = InfoBarSeverity.Success,
-			Margin = new Thickness(0, 0, 0, 12)
-		};
-		ObsStudioInfo.Children.Add(infoBar);
-
-		// delay
-		await Task.Delay(2000);
-
-		// remove infobar
-		ObsStudioInfo.Children.Clear();
+		await ViewModel.SetObsEnabledAsync(((ToggleSwitch)sender).IsOn);
 	}
 }

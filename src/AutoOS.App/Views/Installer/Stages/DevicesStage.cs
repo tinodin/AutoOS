@@ -1,7 +1,8 @@
 using AutoOS.App.Views.Installer.Actions;
-using AutoOS.Core.Data.Models.Device;
-using AutoOS.Core.Helpers.Device;
+using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Registry;
+using AutoOS.Core.Helpers.Xhci;
 
 namespace AutoOS.App.Views.Installer.Stages;
 
@@ -27,8 +28,8 @@ public static class DevicesStage
 			// disable asmedia usb controllers
 			("Disabling ASMedia USB controllers", async () => await ProcessActions.RunPowerShell(@"Get-PnpDevice -FriendlyName ""*ASMedia USB*"" | Disable-PnpDevice -Confirm:$false"), null),
 
-			// disable xhci interrupt moderation (imod)
-			("Disabling XHCI Interrupt Moderation (IMOD)", async () => { foreach (DeviceInfo device in DeviceHelper.GetDevices(DeviceType.XHCI)) DeviceHelper.ToggleImod(device, false); }, null),
+			// disable xhci interrupt moderation
+			("Disabling XHCI Interrupt Moderation (IMOD)", async () => { foreach (Device device in DevicesHelper.GetDevices(DeviceCategory.Xhci)) XhciHelper.SetInterruptModerationState(device, false); }, null),
 			
 			// disable reserved storage
 			("Disabling reserved storage", async () => await ProcessActions.RunPowerShell(@"DISM /Online /Set-ReservedStorageState /State:Disabled"), null)

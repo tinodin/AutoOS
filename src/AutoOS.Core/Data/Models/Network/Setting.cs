@@ -14,7 +14,7 @@ public sealed class Setting
 
 	public string Recommended { get; set; } = string.Empty;
 
-	public NetworkSettingType Type { get; set; } = NetworkSettingType.Enum;
+	public SettingType Type { get; set; } = SettingType.Enum;
 
 	public List<Option> Options { get; set; } = [];
 

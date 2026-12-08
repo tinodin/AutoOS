@@ -1,36 +1,38 @@
 using System.Globalization;
 using System.Windows.Input;
 using AutoOS.App.Data.Commands;
-using AutoOS.App.Data.Contracts.Network;
 using AutoOS.App.Data.Enums;
 using AutoOS.App.Data.Enums.Network;
 using AutoOS.App.Data.Models.Network;
 using AutoOS.App.Extensions;
 using AutoOS.App.Helpers.Network;
+using AutoOS.App.Helpers.StatusCenter;
 using AutoOS.App.Services;
 using AutoOS.App.ViewModels.Dialogs.Network;
 using AutoOS.Core.Data.Enums.Network;
-using AutoOS.Core.Data.Models.Device;
+using AutoOS.Core.Data.Models.Devices;
 using AutoOS.Core.Data.Models.Network;
-using AutoOS.Core.Helpers.Device;
+using AutoOS.Core.Helpers.Devices;
+using Microsoft.Win32;
 using Microsoft.UI.Xaml;
+using NetworkHelper = AutoOS.Core.Helpers.Network.NetworkHelper;
 
 namespace AutoOS.App.ViewModels;
 
-public sealed partial class NetworkPageViewModel(INetworkSettingsService networkService, IDialogService dialogService, IStatusCenterService statusCenterService) : ObservableObject
+public sealed partial class NetworkPageViewModel(IDialogService dialogService) : ObservableObject
 {
-	private readonly Stack<Dictionary<Setting, string>> _undoStates = [];
-	private readonly Stack<Dictionary<Setting, string>> _redoStates = [];
+	private readonly Stack<(Setting Setting, string Value)> _undoStates = [];
+	private readonly Stack<(Setting Setting, string Value)> _redoStates = [];
 	private readonly Dictionary<Setting, SettingState> _settingStates = [];
 	private readonly Dictionary<Setting, Node> _changeNodes = [];
-	private readonly Dictionary<DeviceInfo, Node> _changeAdapters = [];
+	private readonly Dictionary<AdapterItem, Node> _changeAdapters = [];
 	private readonly Dictionary<Setting, Node> _compareNodes = [];
-	private readonly Dictionary<DeviceInfo, Node> _compareAdapters = [];
+	private readonly Dictionary<AdapterItem, Node> _compareAdapters = [];
 	public Action? RefreshFilterAction { get; set; }
 
 	public Action? RefreshFilterOnlyAction { get; set; }
 
-	public ObservableCollection<DeviceInfo> Adapters { get; } = [];
+	public ObservableCollection<AdapterItem> Adapters { get; } = [];
 
 	public ObservableCollection<Node> TreeNodes { get; } = [];
 
@@ -144,50 +146,52 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 	private async Task OptimizeAsync()
 	{
 		var viewModel = new OptimizeDialogViewModel(Adapters, HasPendingRecommendations);
-		if (await dialogService.ShowDialogAsync(viewModel) != DialogResult.Primary || viewModel.SelectedAdapters.Count == 0)
+		if (await dialogService.ShowDialogAsync(viewModel) != DialogResult.Primary)
 			return;
 
-		var workItems = new List<(DeviceInfo Adapter, IReadOnlyDictionary<Setting, string> Changes)>();
-		foreach (DeviceInfo adapter in viewModel.SelectedAdapters)
+		var workItems = new List<(AdapterItem Item, List<(Setting Setting, string Value)> Changes)>();
+		foreach (AdapterItem item in viewModel.SelectedAdapters)
 		{
-			Dictionary<Setting, string> changes = [];
-			foreach (Setting setting in adapter.AdvancedSettings)
+			var changes = new List<(Setting, string)>();
+			foreach (Setting setting in item.Adapter.Settings)
 			{
-				SettingState state = _settingStates[setting];
-				if (string.IsNullOrEmpty(state.Recommended) || string.Equals(setting.Value.Trim(), state.Recommended.Trim(), StringComparison.OrdinalIgnoreCase))
+				if (!_settingStates[setting].HasPendingRecommendation)
 					continue;
 
-				changes[setting] = state.Recommended;
+				changes.Add((setting, setting.Recommended));
 			}
 
 			if (changes.Count > 0)
-				workItems.Add((adapter, changes));
+				workItems.Add((item, changes));
 		}
 
 		if (workItems.Count == 0)
 			return;
 
-		StatusCenterItem card = statusCenterService.Begin("Optimizing network settings", "\uE74E");
-		var applied = new List<DeviceInfo>();
+		StatusCenterItem card = StatusCenterHelper.AddCard_OptimizeSettings(ReturnResult.InProgress, "network settings", "adapter", workItems.Count);
+		var applied = new List<AdapterItem>();
 		var failedAdapters = new List<string>();
 		IsLoaded = false;
 		try
 		{
-			foreach ((DeviceInfo adapter, IReadOnlyDictionary<Setting, string> changes) in workItems)
+			foreach ((AdapterItem item, List<(Setting Setting, string Value)> changes) in workItems)
 			{
-				if (await networkService.SaveChangesAsync(adapter, changes))
+				try
 				{
-					applied.Add(adapter);
-					foreach ((Setting setting, string value) in changes)
-					{
-						setting.Value = value;
-						_settingStates[setting].Value = value;
-						_settingStates[setting].OriginalValue = value;
-					}
+					NetworkHelper.SetSettings(item.Device, changes.Select(change => (change.Setting.Key, change.Value)));
 				}
-				else
+				catch
 				{
-					failedAdapters.Add(adapter.FriendlyName);
+					failedAdapters.Add(item.Device.FriendlyName);
+					continue;
+				}
+
+				applied.Add(item);
+				foreach ((Setting setting, string value) in changes)
+				{
+					setting.Value = value;
+					_settingStates[setting].Value = value;
+					_settingStates[setting].OriginalValue = value;
 				}
 			}
 		}
@@ -196,40 +200,37 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 			IsLoaded = true;
 		}
 
-		string? failedSubHeader = failedAdapters.Count > 0 ? $"Failed adapters: {string.Join(", ", failedAdapters)}" : null;
-		if (failedAdapters.Count == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, "Optimized network settings");
-		else if (applied.Count == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, "Failed to optimize network settings", failedSubHeader);
-		else
+		foreach (AdapterItem item in applied)
 		{
-			statusCenterService.Complete(card, ReturnResult.Success, "Optimized network settings");
-			statusCenterService.Complete(card, ReturnResult.Failed, "Failed to optimize network settings", failedSubHeader);
+			if (!await Task.Run(() => DevicesHelper.Restart(item.Device)))
+				failedAdapters.Add(item.Device.FriendlyName);
+			else
+				RefreshDeviceState(item);
 		}
 
-		foreach (DeviceInfo adapter in applied)
-		{
-			StatusCenterItem restartCard = statusCenterService.Begin($"Restarting {adapter.FriendlyName}", adapter.Glyph);
-			bool restarted = await Task.Run(() => DeviceHelper.RestartDevice(adapter));
-			statusCenterService.Complete(restartCard, restarted ? ReturnResult.Success : ReturnResult.Failed,
-				restarted ? $"Restarted {adapter.FriendlyName}" : $"Failed to restart {adapter.FriendlyName}");
-		}
+		StatusCenterHelper.RemoveItem(card);
+		if (failedAdapters.Count == 0)
+			StatusCenterHelper.AddCard_OptimizeSettings(ReturnResult.Success, "network settings", "adapter", workItems.Count, applied.Count);
+		else
+			StatusCenterHelper.AddCard_OptimizeSettings(ReturnResult.Failed, "network settings", "adapter", workItems.Count);
 		RefreshAfterEdit();
 	}
 
 	[RelayCommand(CanExecute = nameof(CanSave))]
 	private async Task SaveChangesAsync()
 	{
-		var workItems = new List<(DeviceInfo Adapter, IReadOnlyDictionary<Setting, string> Changes)>();
+		var workItems = new List<(AdapterItem Item, List<(Setting Setting, string Value)> Changes)>();
 		int totalChanges = 0;
-		foreach (DeviceInfo adapter in Adapters)
+		foreach (AdapterItem item in Adapters)
 		{
-			var changes = adapter.AdvancedSettings.Where(setting => _settingStates[setting].IsModified)
-				.ToDictionary(setting => setting, setting => _settingStates[setting].Value);
+			var changes = new List<(Setting, string)>();
+			foreach (Setting setting in item.Adapter.Settings.Where(setting => _settingStates[setting].IsModified))
+				changes.Add((setting, _settingStates[setting].Value));
+
 			if (changes.Count == 0)
 				continue;
 
-			workItems.Add((adapter, changes));
+			workItems.Add((item, changes));
 			totalChanges += changes.Count;
 		}
 
@@ -237,17 +238,28 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 			return;
 
 		string changesText = totalChanges == 1 ? "1 change" : $"{totalChanges} changes";
-		StatusCenterItem card = statusCenterService.Begin($"Saving {changesText}", "\uE74E");
-		var applied = new List<DeviceInfo>();
+		StatusCenterItem card = StatusCenterHelper.AddCard_SaveChanges(ReturnResult.InProgress, changesText);
+		var applied = new List<AdapterItem>();
 		int succeededChanges = 0;
 		IsLoaded = false;
 		try
 		{
-			foreach ((DeviceInfo adapter, IReadOnlyDictionary<Setting, string> changes) in workItems)
+			foreach ((AdapterItem item, List<(Setting Setting, string Value)> changes) in workItems)
 			{
-				if (await networkService.SaveChangesAsync(adapter, changes))
+				bool saved;
+				try
 				{
-					applied.Add(adapter);
+					NetworkHelper.SetSettings(item.Device, changes.Select(change => (change.Setting.Key, change.Value)));
+					saved = true;
+				}
+				catch
+				{
+					saved = false;
+				}
+
+				if (saved)
+				{
+					applied.Add(item);
 					succeededChanges += changes.Count;
 					foreach ((Setting setting, string value) in changes)
 					{
@@ -263,22 +275,25 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 		}
 
 		int failedChanges = totalChanges - succeededChanges;
+		StatusCenterHelper.RemoveItem(card);
 		if (failedChanges == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, $"Saved {changesText}");
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Success, changesText, succeededChanges);
 		else if (succeededChanges == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to save {changesText}");
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Failed, changesText, failedChanges);
 		else
 		{
-			statusCenterService.Complete(card, ReturnResult.Success, $"Saved {succeededChanges} change{(succeededChanges == 1 ? "" : "s")}");
-			statusCenterService.Complete(card, ReturnResult.Failed, $"Failed to save {failedChanges} change{(failedChanges == 1 ? "" : "s")}");
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Success, changesText, succeededChanges);
+			StatusCenterHelper.AddCard_SaveChanges(ReturnResult.Failed, changesText, failedChanges);
 		}
 
-		foreach (DeviceInfo adapter in applied)
+		foreach (AdapterItem item in applied)
 		{
-			StatusCenterItem restartCard = statusCenterService.Begin($"Restarting {adapter.FriendlyName}", adapter.Glyph);
-			bool restarted = await Task.Run(() => DeviceHelper.RestartDevice(adapter));
-			statusCenterService.Complete(restartCard, restarted ? ReturnResult.Success : ReturnResult.Failed,
-				restarted ? $"Restarted {adapter.FriendlyName}" : $"Failed to restart {adapter.FriendlyName}");
+			StatusCenterItem restartCard = StatusCenterHelper.AddCard_DeviceRestart(ReturnResult.InProgress, item.Device);
+			bool restarted = await Task.Run(() => DevicesHelper.Restart(item.Device));
+			StatusCenterHelper.RemoveItem(restartCard);
+			StatusCenterHelper.AddCard_DeviceRestart(restarted ? ReturnResult.Success : ReturnResult.Failed, item.Device);
+			if (restarted)
+				RefreshDeviceState(item);
 		}
 		_undoStates.Clear();
 		_redoStates.Clear();
@@ -291,59 +306,58 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 	private async Task RestoreAsync()
 	{
 		var viewModel = new RestoreDialogViewModel(Adapters, HasPendingDefaults);
-		if (await dialogService.ShowDialogAsync(viewModel) != DialogResult.Primary || viewModel.SelectedAdapters.Count == 0)
+		if (await dialogService.ShowDialogAsync(viewModel) != DialogResult.Primary)
 			return;
 
-		var workItems = new List<(DeviceInfo Adapter, IReadOnlyDictionary<Setting, string> Changes)>();
-		foreach (DeviceInfo adapter in viewModel.SelectedAdapters)
-		{
-			Dictionary<Setting, string> changes = [];
-			foreach (Setting setting in adapter.AdvancedSettings)
-			{
-				if (!string.Equals(setting.Value, setting.Default, StringComparison.OrdinalIgnoreCase))
-					changes[setting] = setting.Default;
-			}
-
-			if (changes.Count == 0)
-			{
-				foreach (Setting setting in adapter.AdvancedSettings)
-				{
-					_settingStates[setting].Value = setting.Default;
-					_settingStates[setting].OriginalValue = setting.Value;
-				}
-				continue;
-			}
-
-			workItems.Add((adapter, changes));
-		}
-
-		if (workItems.Count == 0)
+		if (viewModel.SelectedAdapters.Count == 0)
 		{
 			RefreshAfterEdit();
 			return;
 		}
 
-		StatusCenterItem card = statusCenterService.Begin("Restoring default network settings", "\uE777");
-		var applied = new List<DeviceInfo>();
+		var workItems = new List<(AdapterItem Item, List<(Setting Setting, string Value)> Changes)>();
+		foreach (AdapterItem item in viewModel.SelectedAdapters)
+		{
+			var changes = new List<(Setting, string)>();
+			foreach (Setting setting in item.Adapter.Settings)
+			{
+				if (_settingStates[setting].IsDefault)
+					continue;
+
+				changes.Add((setting, setting.Default));
+			}
+
+			if (changes.Count > 0)
+				workItems.Add((item, changes));
+		}
+
+		if (workItems.Count == 0)
+			return;
+
+		StatusCenterItem card = StatusCenterHelper.AddCard_RestoreSettings(ReturnResult.InProgress, "network settings", "adapter", workItems.Count);
+		var applied = new List<AdapterItem>();
 		var failedAdapters = new List<string>();
 		IsLoaded = false;
 		try
 		{
-			foreach ((DeviceInfo adapter, IReadOnlyDictionary<Setting, string> changes) in workItems)
+			foreach ((AdapterItem item, List<(Setting Setting, string Value)> changes) in workItems)
 			{
-				if (await networkService.SaveChangesAsync(adapter, changes))
+				try
 				{
-					applied.Add(adapter);
-					foreach (Setting setting in adapter.AdvancedSettings)
-					{
-						setting.Value = setting.Default;
-						_settingStates[setting].Value = setting.Default;
-						_settingStates[setting].OriginalValue = setting.Default;
-					}
+					NetworkHelper.SetSettings(item.Device, changes.Select(change => (change.Setting.Key, change.Value)));
 				}
-				else
+				catch
 				{
-					failedAdapters.Add(adapter.FriendlyName);
+					failedAdapters.Add(item.Device.FriendlyName);
+					continue;
+				}
+
+				applied.Add(item);
+				foreach ((Setting setting, string value) in changes)
+				{
+					setting.Value = value;
+					_settingStates[setting].Value = value;
+					_settingStates[setting].OriginalValue = value;
 				}
 			}
 		}
@@ -352,25 +366,26 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 			IsLoaded = true;
 		}
 
-		string? failedSubHeader = failedAdapters.Count > 0 ? $"Failed adapters: {string.Join(", ", failedAdapters)}" : null;
-		if (failedAdapters.Count == 0)
-			statusCenterService.Complete(card, ReturnResult.Success, "Restored default network settings");
-		else if (applied.Count == 0)
-			statusCenterService.Complete(card, ReturnResult.Failed, "Failed to restore default network settings", failedSubHeader);
-		else
+		foreach (AdapterItem item in applied)
 		{
-			statusCenterService.Complete(card, ReturnResult.Success, "Restored default network settings");
-			statusCenterService.Complete(card, ReturnResult.Failed, "Failed to restore default network settings", failedSubHeader);
+			if (!await Task.Run(() => DevicesHelper.Restart(item.Device)))
+				failedAdapters.Add(item.Device.FriendlyName);
+			else
+				RefreshDeviceState(item);
 		}
 
-		foreach (DeviceInfo adapter in applied)
-		{
-			StatusCenterItem restartCard = statusCenterService.Begin($"Restarting {adapter.FriendlyName}", adapter.Glyph);
-			bool restarted = await Task.Run(() => DeviceHelper.RestartDevice(adapter));
-			statusCenterService.Complete(restartCard, restarted ? ReturnResult.Success : ReturnResult.Failed,
-				restarted ? $"Restarted {adapter.FriendlyName}" : $"Failed to restart {adapter.FriendlyName}");
-		}
+		StatusCenterHelper.RemoveItem(card);
+		if (failedAdapters.Count == 0)
+			StatusCenterHelper.AddCard_RestoreSettings(ReturnResult.Success, "network settings", "adapter", workItems.Count, applied.Count);
+		else
+			StatusCenterHelper.AddCard_RestoreSettings(ReturnResult.Failed, "network settings", "adapter", workItems.Count);
 		RefreshAfterEdit();
+	}
+
+	private static void RefreshDeviceState(AdapterItem item)
+	{
+		item.Device.State = DevicesHelper.GetState(item.Device.InstanceId);
+		item.ProblemStatus = item.Device.State == DeviceState.Error ? DevicesHelper.GetDeviceProblemStatus(item.Device.InstanceId) : null;
 	}
 
 	[RelayCommand]
@@ -396,23 +411,40 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 		_undoStates.Clear();
 		_redoStates.Clear();
 
-		IReadOnlyList<DeviceInfo> adapters = await networkService.LoadAdaptersAsync();
-		int order = 0;
-		foreach (DeviceInfo adapter in adapters)
+		List<AdapterItem> adapters = await Task.Run(() =>
 		{
-			Adapters.Add(adapter);
-			var adapterNode = new Node(NodeKind.Adapter, adapter) { Order = order++ };
-			var changesAdapter = new Node(NodeKind.Adapter, adapter) { Order = adapterNode.Order };
-			_changeAdapters.Add(adapter, changesAdapter);
-			_compareAdapters.Add(adapter, new Node(NodeKind.Adapter, adapter) { Order = adapterNode.Order });
-			foreach (Setting setting in adapter.AdvancedSettings.OrderBy(setting => setting.Name, NetworkSettingHelper.Instance))
+			var result = new List<AdapterItem>();
+			foreach (Device device in DevicesHelper.GetDevices(DeviceCategory.NetworkAdapter))
+			{
+				Adapter adapter = NetworkHelper.GetAdapter(device);
+				if (adapter.Type is AdapterType.WiFi or AdapterType.Ethernet)
+				{
+					result.Add(new AdapterItem(device, adapter)
+					{
+						ProblemStatus = device.State == DeviceState.Error ? DevicesHelper.GetDeviceProblemStatus(device.InstanceId) : null
+					});
+				}
+			}
+
+			return result;
+		});
+
+		int order = 0;
+		foreach (AdapterItem item in adapters)
+		{
+			Adapters.Add(item);
+			var adapterNode = new Node(NodeKind.Adapter, item) { Order = order++ };
+			var changesAdapter = new Node(NodeKind.Adapter, item) { Order = adapterNode.Order };
+			_changeAdapters.Add(item, changesAdapter);
+			_compareAdapters.Add(item, new Node(NodeKind.Adapter, item) { Order = adapterNode.Order });
+			foreach (Setting setting in item.Adapter.Settings.OrderBy(setting => setting.Name, NetworkSettingHelper.Instance))
 			{
 				setting.Options.Sort((left, right) => NetworkSettingHelper.Instance.Compare(left.Name, right.Name));
 				var state = new SettingState(setting);
 				_settingStates.Add(setting, state);
-				adapterNode.Children.Add(new Node(NodeKind.Setting, adapter, state) { Order = order++ });
-				_changeNodes.Add(setting, new Node(NodeKind.Setting, adapter, state) { Order = order - 1 });
-				_compareNodes.Add(setting, new Node(NodeKind.Setting, adapter, state) { Order = order - 1 });
+				adapterNode.Children.Add(new Node(NodeKind.Setting, item, state) { Order = order++ });
+				_changeNodes.Add(setting, new Node(NodeKind.Setting, item, state) { Order = order - 1 });
+				_compareNodes.Add(setting, new Node(NodeKind.Setting, item, state) { Order = order - 1 });
 			}
 			TreeNodes.Add(adapterNode);
 		}
@@ -436,42 +468,42 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 		if (node?.State is not { } state || mappingName != nameof(Node.DisplayCurrent))
 			return false;
 
-		string value = state.Setting.Type == NetworkSettingType.Enum
+		string value = state.Setting.Type == SettingType.Enum
 			? state.EditOption?.Value ?? state.Value
 			: state.Setting.UpperCase ? state.EditValue.ToUpperInvariant() : state.EditValue;
 
 		if (value == state.Value)
 			return false;
 
-		Dictionary<Setting, string> previous = CaptureState();
+		string previous = state.Value;
 		state.Value = value;
-		PushUndoState(previous);
+		PushUndoState(state, previous);
 		return true;
 	}
 
-	public static IReadOnlyList<(string Text, string Value)> GetContextFlyoutItems(Node node, string columnMappingName)
+	public static (string Text, string Value)[] GetContextFlyoutItems(Node node, string columnMappingName)
 	{
 		if (columnMappingName == nameof(Node.DisplayName))
 		{
 			if (node.NodeKind == NodeKind.Adapter)
 			{
-				return new[]
-				{
+				return
+				[
 					("Copy Adapter", node.BaseDisplayName),
 					("Copy Driver Type", node.Adapter.DriverType.ToString()),
-					("Copy Driver Version", node.Adapter.CurrentVersion)
-				};
+					("Copy Driver Version", node.Device.DriverVersion)
+				];
 			}
 
-			return new[]
-			{
+			return
+			[
 				("Copy Setting", node.BaseDisplayName),
 				("Copy Key", node.Description)
-			};
+			];
 		}
 
 		if (node.Setting is not { } setting)
-			return Array.Empty<(string Text, string Value)>();
+			return [];
 
 		string displayValue = columnMappingName switch
 		{
@@ -483,21 +515,42 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 
 		if (setting.Options.Count > 0)
 		{
-			return new[]
-			{
+			return
+			[
 				("Copy Value", displayValue)
-			};
+			];
 		}
 		else
 		{
-			return new[]
-			{
+			return
+			[
 				("Copy Value", displayValue),
 				("Copy Minimum", setting.Min?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
 				("Copy Maximum", setting.Max?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
 				("Copy Increment", setting.Step?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)
-			};
+			];
 		}
+	}
+
+	public IReadOnlyList<(string Text, string Glyph, Action Action)> GetContextActions(Node node, string columnMappingName)
+	{
+		if (node.NodeKind != NodeKind.Adapter || columnMappingName != nameof(Node.DisplayName) || node.Device is not { } device)
+			return [];
+
+		var actions = new List<(string Text, string Glyph, Action Action)>();
+
+		if (device.RegistryPath.Length > 0)
+		{
+			actions.Add(("Open Registry Path", "\uE8A7", () =>
+			{
+				Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit", "LastKey", $"Computer\\{device.RegistryPath}");
+				Process.Start("regedit.exe");
+			}));
+		}
+
+		actions.Add(("Restart Device", "\uE777", () => _ = RestartDeviceAsync(device)));
+
+		return actions;
 	}
 
 	public void RefreshAfterEdit()
@@ -536,9 +589,9 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 
 		string query = SearchText.Trim();
 		return query.Length == 0
-			|| (FilterAdapter && TextMatches(node.Adapter.FriendlyName, query))
+			|| (FilterAdapter && TextMatches(node.Device.FriendlyName, query))
 			|| (FilterDriverType && TextMatches(node.Adapter.DriverType.ToString(), query))
-			|| (FilterDriverVersion && TextMatches(node.Adapter.CurrentVersion, query))
+			|| (FilterDriverVersion && TextMatches(node.Device.DriverVersion, query))
 			|| (FilterSetting && TextMatches(node.BaseDisplayName, query))
 			|| (FilterKey && TextMatches(node.Description, query))
 			|| (FilterCurrent && (TextMatches(node.DisplayCurrent, query) || (ViewChangesActive && TextMatches(node.DisplayOriginal, query))))
@@ -580,30 +633,34 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 		RefreshFilter();
 	}
 
-	private bool HasPendingRecommendations(DeviceInfo adapter) => adapter.AdvancedSettings.Any(setting => _settingStates[setting].HasPendingRecommendation);
+	private bool HasPendingRecommendations(AdapterItem item) => item.Adapter.Settings.Any(setting => _settingStates[setting].HasPendingRecommendation);
 
-	private bool HasPendingDefaults(DeviceInfo adapter) => adapter.AdvancedSettings.Any(setting => !_settingStates[setting].IsDefault);
+	private bool HasPendingDefaults(AdapterItem item) => item.Adapter.Settings.Any(setting => !_settingStates[setting].IsDefault);
 
 	private bool TextMatches(string text, string query) => FilterMode == FilterMode.ExactMatch
 		? text.Equals(query, StringComparison.OrdinalIgnoreCase)
 		: text.Contains(query, StringComparison.OrdinalIgnoreCase);
 
-	private void MoveState(Stack<Dictionary<Setting, string>> from, Stack<Dictionary<Setting, string>> to)
+	private void MoveState(Stack<(Setting Setting, string Value)> from, Stack<(Setting Setting, string Value)> to)
 	{
 		if (from.Count == 0)
 			return;
 
-		to.Push(CaptureState());
-		foreach ((Setting setting, string value) in from.Pop())
-			_settingStates[setting].Value = value;
+		(Setting setting, string value) = from.Pop();
+		if (_settingStates.TryGetValue(setting, out SettingState? state))
+		{
+			to.Push((setting, state.Value));
+			state.Value = value;
+		}
+
 		RefreshAfterEdit();
 	}
 
-	private static void SyncTree(ObservableCollection<Node> collection, Dictionary<DeviceInfo, Node> adapters, Dictionary<Setting, Node> nodes, Func<Node, bool> include)
+	private void SyncTree(ObservableCollection<Node> collection, Dictionary<AdapterItem, Node> adapters, Dictionary<Setting, Node> nodes, Func<Node, bool> include)
 	{
-		foreach ((DeviceInfo adapter, Node parent) in adapters)
+		foreach ((AdapterItem item, Node parent) in adapters)
 		{
-			foreach (Setting setting in adapter.AdvancedSettings)
+			foreach (Setting setting in item.Adapter.Settings)
 			{
 				Node node = nodes[setting];
 				bool included = include(node);
@@ -621,14 +678,25 @@ public sealed partial class NetworkPageViewModel(INetworkSettingsService network
 		}
 	}
 
-	private Dictionary<Setting, string> CaptureState() => _settingStates.ToDictionary(pair => pair.Key, pair => pair.Value.Value);
-
-	private void PushUndoState(Dictionary<Setting, string> previous)
+	private void PushUndoState(SettingState state, string previous)
 	{
-		if (previous.All(pair => _settingStates[pair.Key].Value == pair.Value))
+		if (state.Value == previous)
 			return;
 
-		_undoStates.Push(previous);
+		_undoStates.Push((state.Setting, previous));
 		_redoStates.Clear();
+	}
+
+	private async Task RestartDeviceAsync(Device device)
+	{
+		StatusCenterItem card = StatusCenterHelper.AddCard_DeviceRestart(ReturnResult.InProgress, device);
+		bool restarted = await Task.Run(() => DevicesHelper.Restart(device));
+		StatusCenterHelper.RemoveItem(card);
+		StatusCenterHelper.AddCard_DeviceRestart(restarted ? ReturnResult.Success : ReturnResult.Failed, device);
+		if (Adapters.FirstOrDefault(adapter => adapter.Device == device) is { } item)
+		{
+			RefreshDeviceState(item);
+			RefreshAfterEdit();
+		}
 	}
 }

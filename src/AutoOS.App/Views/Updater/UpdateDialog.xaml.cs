@@ -1,4 +1,3 @@
-using AutoOS.App.Views.Installer.Stages;
 using AutoOS.Core.Common;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Logging;
@@ -92,7 +91,7 @@ public sealed partial class UpdateDialog : UserControl
 					{
 						try
 						{
-							LogHelper.LogError(ex, PreparingStage.GPUs, previousTitle);
+							LogHelper.LogError(ex, actionTitle: previousTitle);
 						}
 						catch (Exception exception)
 						{

@@ -1132,9 +1132,10 @@ public static class AppsStage
 			// download qobuz
 			("Downloading Qobuz", async () =>
 			{
-				string version = JsonDocument.Parse(await DownloadHelper.GetStringAsync("https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/q/Qobuz/Qobuz")).RootElement.EnumerateArray().Select(e => e.GetProperty("name").GetString() ?? "").Select(n => n.Split('-')).Where(p => p.Length == 2 && Version.TryParse(p[0], out _) && int.TryParse(p[1].TrimStart('b'), out _)).MaxBy(p => (Version.Parse(p[0]), int.Parse(p[1].TrimStart('b'))))![0];
-				string yaml = await DownloadHelper.GetStringAsync($"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/q/Qobuz/Qobuz/{version}/Qobuz.Qobuz.installer.yaml");
-				await DownloadHelper.Download(Regex.Match(yaml, @"InstallerUrl:\s*(\S+)").Groups[1].Value, Path.GetTempPath(), "Qobuz_Installer.exe", reporter: reporter, sha256: Regex.Match(yaml, @"InstallerSha256:\s*(\S+)").Groups[1].Value);
+				string version = (await DownloadHelper.GetWingetManifestVersionsAsync("q/Qobuz/Qobuz"))
+					.Where(name => { string[] parts = name.Split('-'); return parts.Length == 2 && Version.TryParse(parts[0], out _) && int.TryParse(parts[1].TrimStart('b'), out _); })
+					.MaxBy(name => { string[] parts = name.Split('-'); return (Version.Parse(parts[0]), int.Parse(parts[1].TrimStart('b'))); })!;
+				await DownloadHelper.DownloadWingetInstallerAsync("q/Qobuz/Qobuz", version, Path.GetTempPath(), "Qobuz_Installer.exe", reporter);
 			}, () => Qobuz == true),
 
 			// install qobuz
@@ -1228,12 +1229,7 @@ public static class AppsStage
 			("Disabling Logitech G HUB startup entry", async () => RegistryHelper.SetValue(RegistryHelper.Identity.CurrentUser, @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "LGHUB", new byte[] { 0x01 }, RegistryValueKind.Binary), () => LogitechGHub == true),
 
 			// download logitech onboard memory manager
-			("Downloading Logitech Onboard Memory Manager", async () =>
-			{
-				string version = JsonDocument.Parse(await DownloadHelper.GetStringAsync("https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/l/Logitech/OnboardMemoryManager")).RootElement.EnumerateArray().Select(e => e.GetProperty("name").GetString() ?? "").Where(n => Version.TryParse(n, out _)).MaxBy(n => Version.Parse(n))!;
-				string yaml = await DownloadHelper.GetStringAsync($"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/l/Logitech/OnboardMemoryManager/{version}/Logitech.OnboardMemoryManager.installer.yaml");
-				await DownloadHelper.Download(Regex.Match(yaml, @"InstallerUrl:\s*(\S+)").Groups[1].Value, Path.GetTempPath(), "OnboardMemoryManager.exe", reporter: reporter, sha256: Regex.Match(yaml, @"InstallerSha256:\s*(\S+)").Groups[1].Value);
-			}, () => LogitechOnboardMemoryManager == true),
+			("Downloading Logitech Onboard Memory Manager", async () => await DownloadHelper.DownloadWingetInstallerAsync("l/Logitech/OnboardMemoryManager", await DownloadHelper.GetLatestWingetVersionAsync("l/Logitech/OnboardMemoryManager"), Path.GetTempPath(), "OnboardMemoryManager.exe", reporter), () => LogitechOnboardMemoryManager == true),
 
 			// install logitech onboard memory manager
 			("Installing Logitech Onboard Memory Manager", async () => Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Logitech Onboard Memory Manager")), () => LogitechOnboardMemoryManager == true),
@@ -1853,12 +1849,7 @@ public static class AppsStage
 			("Cleaning up Process Monitor files", async () => { string path = Path.Combine(Path.GetTempPath(), "ProcessMonitor.zip"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, () => ProcessMonitor == true),
 			
 			// download hwinfo
-			("Downloading HWiNFO® 64", async () =>
-			{
-				string version = JsonDocument.Parse(await DownloadHelper.GetStringAsync("https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/r/REALiX/HWiNFO")).RootElement.EnumerateArray().Select(e => e.GetProperty("name").GetString() ?? "").Where(n => Version.TryParse(n, out _)).MaxBy(n => Version.Parse(n))!;
-				string yaml = await DownloadHelper.GetStringAsync($"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/r/REALiX/HWiNFO/{version}/REALiX.HWiNFO.installer.yaml");
-				await DownloadHelper.Download(Regex.Match(yaml, @"InstallerUrl:\s*(\S+)").Groups[1].Value, Path.GetTempPath(), "hwi64.exe", reporter: reporter, sha256: Regex.Match(yaml, @"InstallerSha256:\s*(\S+)").Groups[1].Value);
-			}, () => HWInfo == true),
+			("Downloading HWiNFO® 64", async () => await DownloadHelper.DownloadWingetInstallerAsync("r/REALiX/HWiNFO", await DownloadHelper.GetLatestWingetVersionAsync("r/REALiX/HWiNFO"), Path.GetTempPath(), "hwi64.exe", reporter), () => HWInfo == true),
 
 			// install hwinfo
 			("Installing HWiNFO® 64", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "hwi64.exe"), Arguments = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" , WindowStyle = ProcessWindowStyle.Hidden })!.WaitForExitAsync(), () => HWInfo == true),
@@ -2396,12 +2387,7 @@ public static class AppsStage
 			("Removing CrystalDiskMark desktop shortcut", async () => File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "CrystalDiskMark 9.lnk")), () => CrystalDiskMark == true),
 
 			// download proton vpn
-			("Downloading Proton VPN", async () =>
-			{
-				string version = JsonDocument.Parse(await DownloadHelper.GetStringAsync("https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/p/Proton/ProtonVPN")).RootElement.EnumerateArray().Select(e => e.GetProperty("name").GetString() ?? "").Where(n => Version.TryParse(n, out _)).MaxBy(n => Version.Parse(n))!;
-				string yaml = await DownloadHelper.GetStringAsync($"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/p/Proton/ProtonVPN/{version}/Proton.ProtonVPN.installer.yaml");
-				await DownloadHelper.Download(Regex.Match(yaml, @"InstallerUrl:\s*(\S+)").Groups[1].Value, Path.GetTempPath(), "ProtonVPN_x64.exe", reporter: reporter, sha256: Regex.Match(yaml, @"InstallerSha256:\s*(\S+)").Groups[1].Value);
-			}, () => ProtonVPN == true),
+			("Downloading Proton VPN", async () => await DownloadHelper.DownloadWingetInstallerAsync("p/Proton/ProtonVPN", await DownloadHelper.GetLatestWingetVersionAsync("p/Proton/ProtonVPN"), Path.GetTempPath(), "ProtonVPN_x64.exe", reporter), () => ProtonVPN == true),
 
 			// install proton vpn
 			("Installing Proton VPN", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "ProtonVPN_x64.exe"), Arguments = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" , WindowStyle = ProcessWindowStyle.Hidden })!.WaitForExitAsync(), () => ProtonVPN == true),

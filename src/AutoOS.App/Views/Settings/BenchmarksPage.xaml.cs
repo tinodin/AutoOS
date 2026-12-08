@@ -203,7 +203,7 @@ public sealed partial class BenchmarksPage : Page
 		if (File.Exists(newPath))
 		{
 			recording.Title = Path.GetFileNameWithoutExtension(recording.FilePath);
-			await MessageBox.ShowErrorAsync(App.MainWindow, "A recording with this name already exists.", "Rename Failed");
+			await MessageBox.ShowErrorAsync(App.MainWindow.AppWindow, "A recording with this name already exists.", "Rename Failed");
 			return;
 		}
 
@@ -214,7 +214,7 @@ public sealed partial class BenchmarksPage : Page
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
 		{
 			recording.Title = Path.GetFileNameWithoutExtension(recording.FilePath);
-			await MessageBox.ShowErrorAsync(App.MainWindow, $"Could not rename the recording: {ex.Message}", "Rename Failed");
+			await MessageBox.ShowErrorAsync(App.MainWindow.AppWindow, $"Could not rename the recording: {ex.Message}", "Rename Failed");
 			return;
 		}
 

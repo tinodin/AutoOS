@@ -666,7 +666,7 @@ public partial class HeaderCarousel : ItemsControl
 
 		foreach (Exception exception in exceptions)
 		{
-			LogHelper.LogError(exception, null, "Failed to load games");
+			LogHelper.LogError(exception, "Failed to load games");
 		}
 
 		// sort games

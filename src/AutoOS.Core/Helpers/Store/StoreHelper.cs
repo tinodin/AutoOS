@@ -52,7 +52,7 @@ public static partial class StoreHelper
 				return;
 			}
 
-			string folderPath = Path.Combine(Path.Combine(Path.GetTempPath(), "StoreHelper"), identifier);
+			string folderPath = Path.Combine(Path.GetTempPath(), "StoreHelper", identifier);
 			Directory.CreateDirectory(folderPath);
 
 			const int maxAttempts = 3;
@@ -390,7 +390,12 @@ public static partial class StoreHelper
 	{
 		try
 		{
-			await new PackageManager().DeprovisionPackageForAllUsersAsync(packageFamilyName);
+			var manager = new PackageManager();
+
+			if (manager.FindProvisionedPackages().Any(p => p.Id.FamilyName.Equals(packageFamilyName, StringComparison.OrdinalIgnoreCase)))
+			{
+				await manager.DeprovisionPackageForAllUsersAsync(packageFamilyName);
+			}
 		}
 		catch (UnauthorizedAccessException)
 		{
@@ -416,6 +421,17 @@ public static partial class StoreHelper
 		return [.. results];
 	}
 
+	private static bool IsTerminalInstallState(AppInstallState state)
+	{
+		return state is AppInstallState.Completed
+			or AppInstallState.Canceled
+			or AppInstallState.Error
+			or AppInstallState.Paused
+			or AppInstallState.PausedLowBattery
+			or AppInstallState.PausedWiFiRecommended
+			or AppInstallState.PausedWiFiRequired;
+	}
+
 	public static async Task Update(string identifier, IStatusReporter? reporter = null)
 	{
 		SynchronizationContext? uiContext = SynchronizationContext.Current;
@@ -423,45 +439,58 @@ public static partial class StoreHelper
 		reporter?.Report(isIndeterminate: true, progress: 0);
 
 		var installManager = new AppInstallManager();
+		var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		AppInstallItem? updateItem = null;
 
-		var tcs = new TaskCompletionSource<bool>();
+		void HandleStatus(AppInstallStatus status)
+		{
+			uiContext?.Post(_ =>
+			{
+				reporter?.Report($"{status.BytesDownloaded / (1024.0d * 1024.0d):F2} MB of {status.DownloadSizeInBytes / (1024.0d * 1024.0d):F2} MB", status.PercentComplete, false);
+			}, null);
+
+			if (IsTerminalInstallState(status.InstallState))
+				tcs.TrySetResult(true);
+		}
 
 		void OnItemStatusChanged(AppInstallManager sender, AppInstallManagerItemEventArgs args)
 		{
 			if (args.Item.PackageFamilyName == identifier)
-			{
-				AppInstallStatus status = args.Item.GetCurrentStatus();
+				HandleStatus(args.Item.GetCurrentStatus());
+		}
 
-				uiContext?.Post(_ =>
-				{
-					reporter?.Report($"{status.BytesDownloaded / (1024.0 * 1024.0):F2} MB of {status.DownloadSizeInBytes / (1024.0 * 1024.0):F2} MB", status.PercentComplete, false);
-				}, null);
+		void OnItemCompleted(AppInstallManager sender, AppInstallManagerItemEventArgs args)
+		{
+			if (args.Item.PackageFamilyName == identifier)
+				tcs.TrySetResult(true);
+		}
 
-				if (status.InstallState == AppInstallState.Completed || status.InstallState == AppInstallState.Canceled || status.InstallState == AppInstallState.Error)
-				{
-					tcs.TrySetResult(true);
-				}
-			}
+		void OnUpdateItemStatusChanged(AppInstallItem sender, object args)
+		{
+			HandleStatus(sender.GetCurrentStatus());
+		}
+
+		void OnUpdateItemCompleted(AppInstallItem sender, object args)
+		{
+			tcs.TrySetResult(true);
 		}
 
 		installManager.ItemStatusChanged += OnItemStatusChanged;
+		installManager.ItemCompleted += OnItemCompleted;
 
 		try
 		{
-			AppInstallItem updateItem = await installManager.UpdateAppByPackageFamilyNameAsync(identifier);
+			updateItem = await installManager.UpdateAppByPackageFamilyNameAsync(identifier);
 
 			if (updateItem == null)
-			{
-				installManager.ItemStatusChanged -= OnItemStatusChanged;
 				return;
-			}
+
+			updateItem.StatusChanged += OnUpdateItemStatusChanged;
+			updateItem.Completed += OnUpdateItemCompleted;
 
 			AppInstallStatus initialStatus = updateItem.GetCurrentStatus();
-			if (initialStatus.InstallState == AppInstallState.Completed || initialStatus.InstallState == AppInstallState.Canceled || initialStatus.InstallState == AppInstallState.Error)
-			{
-				installManager.ItemStatusChanged -= OnItemStatusChanged;
+			if (IsTerminalInstallState(initialStatus.InstallState))
 				return;
-			}
 
 			await tcs.Task;
 		}
@@ -473,6 +502,13 @@ public static partial class StoreHelper
 		finally
 		{
 			installManager.ItemStatusChanged -= OnItemStatusChanged;
+			installManager.ItemCompleted -= OnItemCompleted;
+
+			if (updateItem != null)
+			{
+				updateItem.StatusChanged -= OnUpdateItemStatusChanged;
+				updateItem.Completed -= OnUpdateItemCompleted;
+			}
 		}
 
 		uiContext?.Post(_ =>
