@@ -82,5 +82,17 @@
 			</NavigationView.Header>
 			<Frame x:Name="NavFrame" />
 		</NavigationView>
+		<Border IsHitTestVisible="False">
+			<Border.KeyboardAccelerators>
+				<KeyboardAccelerator
+					Key="Left"
+					Invoked="NavigateBack_AcceleratorInvoked"
+					Modifiers="Menu" />
+				<KeyboardAccelerator
+					Key="Right"
+					Invoked="NavigateForward_AcceleratorInvoked"
+					Modifiers="Menu" />
+			</Border.KeyboardAccelerators>
+		</Border>
 	</Grid>
 </Window>

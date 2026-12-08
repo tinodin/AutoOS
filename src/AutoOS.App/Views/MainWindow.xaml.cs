@@ -201,6 +201,24 @@ public sealed partial class MainWindow : Window
 		PInvoke.PostMessage((HWND)WindowNative.GetWindowHandle(App.MainWindow), PInvoke.WM_SYSCOMMAND, 0xF090, 0);
 	}
 
+	private void NavigateBack_AcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+	{
+		if (App.Current.NavService.CanGoBack)
+		{
+			App.Current.NavService.GoBack();
+		}
+		args.Handled = true;
+	}
+
+	private void NavigateForward_AcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+	{
+		if (NavFrame.CanGoForward)
+		{
+			NavFrame.GoForward();
+		}
+		args.Handled = true;
+	}
+
 	private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
 	{
 		PointerPoint pointerPoint = e.GetCurrentPoint(RootGrid);
