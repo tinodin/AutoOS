@@ -2,8 +2,10 @@ using System.Globalization;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
+using AutoOS.App.Helpers.StatusCenter;
 using AutoOS.App.UserControls;
 using AutoOS.Core.Data.Models.Games;
+using AutoOS.Core.Data.Models.Games.Epic;
 using AutoOS.Core.Helpers.Games;
 using AutoOS.Core.Helpers.Logging;
 using AutoOS.Core.Helpers.Processes;
@@ -34,6 +36,8 @@ public partial class HeaderCarousel : ItemsControl
 	private const string PART_ScrollViewer = "PART_ScrollViewer";
 	private const string PART_BackDropImage = "PART_BackDropImage";
 	private const string PART_ItemsRepeater = "PART_ItemsRepeater";
+	private const string UpdateGlyph = "\uEDAB";
+	private const string ResumeGlyph = "\uE768";
 	private ScrollViewer scrollViewer = null!;
 	private UserControls.AnimatedImage backDropImage = null!;
 	private ItemsRepeater itemsRepeater = null!;
@@ -55,11 +59,17 @@ public partial class HeaderCarousel : ItemsControl
 
 	private Button Play = null!;
 	private Button Update = null!;
+	private Button Verify = null!;
 	private Button StopProcesses = null!;
 	private Button RestartProcesses = null!;
 
-	private bool isInitializingEpicGamesAccounts = true;
 	private bool isInitializingSteamAccounts = true;
+	private bool isInitializingEpicGamesAccounts = true;
+	private bool _isComplete = true;
+	private StatusCenterItem? _epicDownloadCard;
+	private string? _epicDownloadArtifactId;
+	private bool _isGameRunning;
+	private HeaderCarouselItem? _activeTile;
 	private Button EpicGamesButton = null!;
 	private ComboBox EpicGamesAccounts = null!;
 	private Button AddEpicGamesAccount = null!;
@@ -190,6 +200,9 @@ public partial class HeaderCarousel : ItemsControl
 		Update = (Button)GetTemplateChild("Update")!;
 		Update.Click += Update_Click;
 		Update.KeyDown += BottomButtons_KeyDown;
+		Verify = (Button)GetTemplateChild("Verify")!;
+		Verify.Click += Verify_Click;
+		Verify.KeyDown += BottomButtons_KeyDown;
 		StopProcesses = (Button)GetTemplateChild("StopProcesses")!;
 		StopProcesses.Click += StopProcesses_Click;
 		StopProcesses.KeyDown += BottomButtons_KeyDown;
@@ -720,7 +733,9 @@ public partial class HeaderCarousel : ItemsControl
 				GameID = game.GameID ?? "",
 				ProcessNames = game.ProcessNames,
 				ArtifactId = game.ArtifactId ?? "",
-				UpdateIsAvailable = game.UpdateIsAvailable,
+				UpdateIsAvailable = game.UpdateIsAvailable
+					|| (game.Launcher == "Epic Games" && EpicGamesHelper.HasPendingDownload(game.InstallLocation)),
+				IsComplete = game.IsComplete,
 				ImageUrl = game.ImageUrl ?? "",
 				BackgroundImageUrl = game.BackgroundImageUrl ?? "",
 				Title = game.Title ?? "",
@@ -772,7 +787,7 @@ public partial class HeaderCarousel : ItemsControl
 
 		if (!string.IsNullOrEmpty(ArtifactId) && epicGameStartTimes.TryGetValue(ArtifactId, out DateTime startTime))
 		{
-			EpicGamesHelper.AddPlaytime(ArtifactId, startTime);
+			_ = EpicGamesHelper.AddPlaytimeAsync(ArtifactId, startTime);
 			epicGameStartTimes.Remove(ArtifactId);
 		}
 	}
@@ -1036,10 +1051,17 @@ public partial class HeaderCarousel : ItemsControl
 
 	private void ApplyTileDetails(HeaderCarouselItem tile)
 	{
+		_activeTile = tile;
 		Title = tile.Title ?? "";
 		Developers = tile.Developers ?? "";
 
+		_isComplete = tile.IsComplete;
 		UpdateIsAvailable = tile.UpdateIsAvailable;
+		SetUpdateButton(tile.IsComplete ? "Update" : "Resume", tile.IsComplete ? UpdateGlyph : ResumeGlyph);
+		VerifyIsAvailable = tile.Launcher == "Epic Games" && tile.IsComplete;
+
+		SetEpicOperationButtonsEnabled(!(_epicDownloadCard != null
+			&& string.Equals(_epicDownloadArtifactId, tile.ArtifactId, StringComparison.OrdinalIgnoreCase)));
 
 		Rating = tile.Rating != 0.0 ? tile.Rating : Rating;
 		RoundedRating = Math.Round(tile.Rating, 1).ToString("0.0", CultureInfo.InvariantCulture);
@@ -1409,66 +1431,53 @@ public partial class HeaderCarousel : ItemsControl
 
 	public void LoadEpicGamesAccounts()
 	{
-		if (File.Exists(EpicGamesHelper.EpicGamesPath))
+		if (!EpicGamesHelper.IsInstalled)
 		{
-			// get all accounts
-			List<EpicGamesHelper.EpicAccountInfo> accounts = EpicGamesHelper.GetEpicGamesAccounts();
+			EpicGamesButton.Visibility = Visibility.Collapsed;
 
-			// reset ui elements
-			EpicGamesAccounts.Items.Clear();
-			EpicGamesAccounts.IsEnabled = accounts.Count > 0;
-			RemoveEpicGamesAccount.IsEnabled = accounts.Count > 0;
+			return;
+		}
 
-			// add accounts to combobox
+		List<Account> accounts = EpicGamesHelper.GetEpicGamesAccounts();
+
+		EpicGamesAccounts.Items.Clear();
+		RemoveEpicGamesAccount.IsEnabled = accounts.Count > 0;
+		isInitializingEpicGamesAccounts = true;
+
+		try
+		{
 			if (accounts.Count == 0)
 			{
 				var notLoggedIn = new ComboBoxItem { Content = "Not logged in", IsEnabled = false };
+
 				EpicGamesAccounts.Items.Add(notLoggedIn);
 				EpicGamesAccounts.SelectedItem = notLoggedIn;
 				EpicGamesAccounts.IsEnabled = false;
-				RemoveEpicGamesAccount.IsEnabled = false;
+
+				return;
 			}
-			else if (!accounts.Any(a => a.IsActive))
+
+			ComboBoxItem? activeItem = null;
+
+			foreach (Account account in accounts)
 			{
-				var notLoggedIn = new ComboBoxItem { Content = "Not logged in", IsEnabled = false };
-				EpicGamesAccounts.Items.Add(notLoggedIn);
-				EpicGamesAccounts.SelectedItem = notLoggedIn;
-				RemoveEpicGamesAccount.IsEnabled = false;
+				var item = new ComboBoxItem { Content = account.DisplayName, Tag = account.AccountId };
 
-				foreach (EpicGamesHelper.EpicAccountInfo account in accounts)
+				EpicGamesAccounts.Items.Add(item);
+
+				if (account.IsActive)
 				{
-					var item = new ComboBoxItem
-					{
-						Content = account.DisplayName,
-						Tag = account.AccountId
-					};
-
-					EpicGamesAccounts.Items.Add(item);
+					activeItem = item;
 				}
 			}
-			else
-			{
-				foreach (EpicGamesHelper.EpicAccountInfo account in accounts)
-				{
-					var item = new ComboBoxItem
-					{
-						Content = account.DisplayName,
-						Tag = account.AccountId
-					};
 
-					EpicGamesAccounts.Items.Add(item);
-
-					if (account.IsActive)
-						EpicGamesAccounts.SelectedItem = item;
-				}
-			}
+			EpicGamesAccounts.IsEnabled = true;
+			EpicGamesAccounts.SelectedItem = activeItem ?? EpicGamesAccounts.Items[0];
 		}
-		else
+		finally
 		{
-			EpicGamesButton.Visibility = Visibility.Collapsed;
+			isInitializingEpicGamesAccounts = false;
 		}
-
-		isInitializingEpicGamesAccounts = false;
 	}
 
 	private async void EpicGamesAccounts_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1476,43 +1485,41 @@ public partial class HeaderCarousel : ItemsControl
 		if (isInitializingEpicGamesAccounts)
 			return;
 
-		// close epic games launcher
-		EpicGamesHelper.CloseEpicGames();
+		if (EpicGamesAccounts.SelectedItem is not ComboBoxItem item || item.Tag is not string accountId)
+			return;
 
-		// update config before switching
-		if (EpicGamesHelper.ValidateData(EpicGamesHelper.ActiveEpicGamesAccountPath))
+		Account? active = EpicGamesHelper.GetActiveAccount();
+
+		if (active != null && string.Equals(active.AccountId, accountId, StringComparison.OrdinalIgnoreCase))
+			return;
+
+		if (!await EpicGamesHelper.SwitchAccountAsync(accountId))
 		{
-			(string? oldAccountId, string _, string _, int _) = EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath);
+			LoadEpicGamesAccounts();
 
-			string accountDir = Path.Combine(EpicGamesHelper.EpicGamesAccountDir, oldAccountId ?? "");
-			if (Directory.Exists(accountDir))
-				File.Copy(EpicGamesHelper.ActiveEpicGamesAccountPath, Path.Combine(accountDir, "GameUserSettings.ini"), true);
-		}
-
-		// get accountId
-		string? accountId = (EpicGamesAccounts.SelectedItem as ComboBoxItem)?.Tag as string;
-
-		// replace file
-		File.Copy(Path.Combine(EpicGamesHelper.EpicGamesAccountDir, accountId ?? "", "GameUserSettings.ini"), EpicGamesHelper.ActiveEpicGamesAccountPath, true);
-
-		// replace accountid
-		Process.Start("regedit.exe", $@"/s ""{Path.Combine(EpicGamesHelper.EpicGamesAccountDir, accountId ?? "", "accountId.reg")}""");
-
-		// update refresh token
-		if (await EpicGamesHelper.UpdateEpicGamesToken(EpicGamesHelper.ActiveEpicGamesAccountPath) == null)
-		{
-			UpdateInvalidEpicGamesToken();
 			return;
 		}
 
-		// close epic games launcher
-		EpicGamesHelper.CloseEpicGames();
+		ShowGrowlSuccess("Epic", $"Switched to {item.Content}.");
 
-		// refresh combobox
-		isInitializingEpicGamesAccounts = true;
+		await RefreshEpicGamesLibraryAsync();
+	}
+
+	private async Task<bool> SignInToEpicGamesAsync()
+	{
+		ShowGrowlInfo("Epic", "Please log in to your Epic Games account...");
+
+		string? displayName = await EpicGamesHelper.SignInAsync(EpicGamesHelper.HasSession);
+
+		Growl.ClearAll("Epic");
+
+		return displayName != null;
+	}
+
+	private async Task RefreshEpicGamesLibraryAsync()
+	{
 		LoadEpicGamesAccounts();
 
-		// refresh library
 		foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher is "Epic Games" or "Ubisoft Connect" or "The EA App" or "Origin").ToList())
 			Items.Remove(item);
 
@@ -1548,68 +1555,8 @@ public partial class HeaderCarousel : ItemsControl
 		}, hostKey);
 	}
 
-	private async void UpdateInvalidEpicGamesToken()
-	{
-		// add growl
-		ShowGrowlInfo("Epic", "The refresh token is no longer valid. Please enter your password again...");
-
-		// close epic games launcher
-		EpicGamesHelper.CloseEpicGames();
-
-		// delay
-		await Task.Delay(500);
-
-		// launch epic games launcher
-		Process.Start(EpicGamesHelper.EpicGamesPath);
-
-		// delay
-		await Task.Delay(2000);
-
-		// check when logged in
-		while (true)
-		{
-			if (File.Exists(EpicGamesHelper.ActiveEpicGamesAccountPath))
-			{
-				if (EpicGamesHelper.ValidateData(EpicGamesHelper.ActiveEpicGamesAccountPath))
-				{
-					break;
-				}
-			}
-
-			await Task.Delay(500);
-		}
-
-		// close epic games launcher
-		EpicGamesHelper.CloseEpicGames();
-
-		// disable tray and notifications
-		EpicGamesHelper.DisableMinimizeToTray(EpicGamesHelper.ActiveEpicGamesAccountPath);
-		EpicGamesHelper.DisableNotifications(EpicGamesHelper.ActiveEpicGamesAccountPath);
-
-		// clear
-		Growl.ClearAll("Epic");
-
-		// add growl
-		ShowGrowlSuccess("Epic", $"Successfully logged in as {EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath).DisplayName}.");
-
-		// refresh combobox
-		isInitializingEpicGamesAccounts = true;
-		LoadEpicGamesAccounts();
-
-		// refresh library
-		foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher is "Epic Games" or "Ubisoft Connect" or "The EA App" or "Origin").ToList())
-			Items.Remove(item);
-
-		AddGames(await EpicGamesHelper.GetGames());
-
-		LoadSortSettings();
-		NoGames_StackPanel.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-		SwitchPresenter.Value = false;
-	}
-
 	private async void AddEpicGamesAccount_Click(object sender, RoutedEventArgs e)
 	{
-		// add content dialog
 		var contentDialog = new ContentDialog
 		{
 			Title = "Add Epic Games Account",
@@ -1622,105 +1569,47 @@ public partial class HeaderCarousel : ItemsControl
 
 		ContentDialogResult result = await contentDialog.ShowAsync();
 
-		// check result
-		if (result == ContentDialogResult.Primary)
-		{
-			// add growl
-			ShowGrowlInfo("Epic", "Please log in to your Epic Games account...");
+		if (result != ContentDialogResult.Primary)
+			return;
 
-			// close epic games launcher
-			EpicGamesHelper.CloseEpicGames();
+		if (!await SignInToEpicGamesAsync())
+			return;
 
-			// delete gameusersettings.ini
-			if (File.Exists(EpicGamesHelper.ActiveEpicGamesAccountPath))
-			{
-				File.Delete(EpicGamesHelper.ActiveEpicGamesAccountPath);
-			}
+		ShowGrowlSuccess("Epic", $"Successfully logged in as {EpicGamesHelper.GetActiveAccount()?.DisplayName}.");
 
-			// delay
-			await Task.Delay(500);
-
-			// launch epic games launcher
-			Process.Start(EpicGamesHelper.EpicGamesPath);
-
-			// check when logged in
-			while (true)
-			{
-				if (File.Exists(EpicGamesHelper.ActiveEpicGamesAccountPath))
-				{
-					if (EpicGamesHelper.ValidateData(EpicGamesHelper.ActiveEpicGamesAccountPath))
-					{
-						break;
-					}
-				}
-
-				await Task.Delay(500);
-			}
-
-			// close epic games launcher
-			EpicGamesHelper.CloseEpicGames();
-
-			// disable tray and notifications
-			EpicGamesHelper.DisableMinimizeToTray(EpicGamesHelper.ActiveEpicGamesAccountPath);
-			EpicGamesHelper.DisableNotifications(EpicGamesHelper.ActiveEpicGamesAccountPath);
-
-			// clear
-			Growl.ClearAll("Epic");
-
-			// add growl
-			ShowGrowlSuccess("Epic", $"Successfully logged in as {EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath).DisplayName}.");
-
-			// refresh combobox
-			isInitializingEpicGamesAccounts = true;
-			LoadEpicGamesAccounts();
-
-			// refresh library
-			foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher is "Epic Games" or "Ubisoft Connect" or "The EA App" or "Origin").ToList())
-				Items.Remove(item);
-
-			AddGames(await EpicGamesHelper.GetGames());
-
-			LoadSortSettings();
-			NoGames_StackPanel.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-			SwitchPresenter.Value = false;
-		}
+		await RefreshEpicGamesLibraryAsync();
 	}
 
 	private async void RemoveEpicGamesAccount_Click(object sender, RoutedEventArgs e)
 	{
-		// add content dialog
+		if (EpicGamesAccounts.SelectedItem is not ComboBoxItem selected || selected.Tag is not string accountId)
+			return;
+
 		var contentDialog = new ContentDialog
 		{
 			Title = "Remove Epic Games Account",
-			Content = $"Are you sure that you want to remove {(EpicGamesAccounts.SelectedItem as ComboBoxItem)?.Content}?",
+			Content = $"Are you sure that you want to remove {selected.Content}?",
 			PrimaryButtonText = "Yes",
 			CloseButtonText = "No",
 			DefaultButton = ContentDialogButton.Close,
 			XamlRoot = this.XamlRoot,
 		};
+
 		ContentDialogResult result = await contentDialog.ShowAsync();
 
-		// check results
-		if (result == ContentDialogResult.Primary)
+		if (result != ContentDialogResult.Primary)
+			return;
+
+		bool wasActive = string.Equals(EpicGamesHelper.GetActiveAccount()?.AccountId, accountId, StringComparison.OrdinalIgnoreCase);
+
+		EpicGamesHelper.RemoveAccount(accountId);
+
+		ShowGrowlSuccess("Epic", $"Successfully removed {selected.Content}.");
+
+		LoadEpicGamesAccounts();
+
+		if (wasActive)
 		{
-			// close epic games launcher
-			EpicGamesHelper.CloseEpicGames();
-
-			// get accountId
-			string accountId = EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath).AccountId ?? "";
-
-			// remove account
-			File.Delete(EpicGamesHelper.ActiveEpicGamesAccountPath);
-			Directory.Delete(Path.Combine(EpicGamesHelper.EpicGamesAccountDir, accountId), true);
-
-			// add growl
-			ShowGrowlSuccess("Epic", $"Successfully removed {(EpicGamesAccounts.SelectedItem as ComboBoxItem)?.Content}.");
-
-			// refresh combobox
-			isInitializingEpicGamesAccounts = true;
-			LoadEpicGamesAccounts();
-
-			// remove all epic games titles
 			foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == "Epic Games").ToList())
 				Items.Remove(item);
 		}
@@ -2072,28 +1961,14 @@ public partial class HeaderCarousel : ItemsControl
 		string gameId = tile.GameID ?? "";
 		string appName = tile.AppName ?? "";
 		string catalogNamespace = tile.CatalogNamespace ?? "";
-		string catalogItemId = tile.CatalogItemId ?? "";
 		string artifactId = tile.ArtifactId ?? "";
 
 		if (launcher == "Epic Games")
 		{
-			string exchangeCode = await EpicGamesHelper.Exchange();
-			(string? accountId, string? displayName, string _, int _) = EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath);
+			Account? account = EpicGamesHelper.GetActiveAccount();
+			string? exchangeCode = await EpicGamesHelper.Exchange();
 
-			string arguments = $@"{launchCommand} -AUTH_LOGIN=unused -AUTH_PASSWORD={exchangeCode} -AUTH_TYPE=exchangeCode -epicenv=Prod -EpicPortal -epicapp={appName} -epicusername={displayName} -epicuserid={accountId} -epiclocale=en -epicsandboxid={catalogNamespace}";
-
-			var iniHelper = new InIHelper(EpicGamesHelper.ActiveEpicGamesAccountPath);
-			string settingsSection = $"{accountId}_Settings";
-
-			if (iniHelper.ReadValue($"{catalogNamespace}:{catalogItemId}:{appName}_AdditionalCommandsEnabled", settingsSection) == "True")
-			{
-				string additionalCommands = iniHelper.ReadValue($"{catalogNamespace}:{catalogItemId}:{appName}_AdditionalCommands", settingsSection);
-
-				if (!string.IsNullOrEmpty(additionalCommands))
-				{
-					arguments += $" {additionalCommands}";
-				}
-			}
+			string arguments = $@"{launchCommand} -AUTH_LOGIN=unused -AUTH_PASSWORD={exchangeCode} -AUTH_TYPE=exchangeCode -epicenv=Prod -EpicPortal -epicapp={appName} -epicusername={account?.DisplayName} -epicuserid={account?.AccountId} -epiclocale=en -epicsandboxid={catalogNamespace}";
 
 			var startInfo = new ProcessStartInfo
 			{
@@ -2111,13 +1986,13 @@ public partial class HeaderCarousel : ItemsControl
 		}
 		else if (launcher is "The EA App" or "Origin")
 		{
-			string exchangeCode = await EpicGamesHelper.Exchange();
-			(string? accountId, string? displayName, string _, int _) = EpicGamesHelper.GetAccountData(EpicGamesHelper.ActiveEpicGamesAccountPath);
+			Account? account = EpicGamesHelper.GetActiveAccount();
+			string? exchangeCode = await EpicGamesHelper.Exchange();
 
 			var startInfo = new ProcessStartInfo
 			{
 				FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Electronic Arts", "EA Desktop", "EA Desktop", "Link2EA.exe"),
-				Arguments = $@"""link2ea://launchgame/{appName}?AUTH_PASSWORD={exchangeCode}&AUTH_TYPE=exchangeCode&epicusername={Uri.EscapeDataString(displayName ?? "")}&epicuserid={accountId}&epiclocale=en&platform=epic"" """" """" """" """" """" """" """" """"",
+				Arguments = $@"""link2ea://launchgame/{appName}?AUTH_PASSWORD={exchangeCode}&AUTH_TYPE=exchangeCode&epicusername={Uri.EscapeDataString(account?.DisplayName ?? "")}&epicuserid={account?.AccountId}&epiclocale=en&platform=epic"" """" """" """" """" """" """" """" """"",
 				WorkingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Electronic Arts", "EA Desktop", "EA Desktop"),
 				UseShellExecute = false
 			};
@@ -2184,9 +2059,199 @@ public partial class HeaderCarousel : ItemsControl
 
 	private async void Update_Click(object sender, RoutedEventArgs e)
 	{
+		if (Launcher != "Epic Games")
+		{
+			return;
+		}
+
+		await RunEpicDownloadAsync(verify: false, resume: !_isComplete);
+	}
+
+	private async void Verify_Click(object sender, RoutedEventArgs e)
+	{
 		if (Launcher == "Epic Games")
 		{
-			Process.Start(new ProcessStartInfo($"com.epicgames.launcher://apps/{CatalogNamespace}%3A{CatalogItemId}%3A{AppName}?action=update") { UseShellExecute = true });
+			await RunEpicDownloadAsync(verify: true);
+		}
+	}
+
+	private void SetUpdateButton(string text, string glyph)
+	{
+		UpdateButtonText = text;
+		UpdateButtonGlyph = glyph;
+	}
+
+	private bool IsEpicOperationRunningForSelectedTile()
+	{
+		return _epicDownloadCard != null
+			&& string.Equals(_epicDownloadArtifactId, ArtifactId, StringComparison.OrdinalIgnoreCase);
+	}
+
+	private void SetEpicOperationButtonsEnabled(bool isEnabled)
+	{
+		if (Update != null)
+			Update.IsEnabled = isEnabled;
+
+		if (Verify != null)
+			Verify.IsEnabled = isEnabled;
+	}
+
+	private async Task RunEpicDownloadAsync(bool verify, bool resume = false)
+	{
+		if (_epicDownloadCard != null)
+		{
+			return;
+		}
+
+		string catalogNamespace = CatalogNamespace;
+		string catalogItemId = CatalogItemId;
+		string artifactId = ArtifactId;
+
+		if (string.IsNullOrEmpty(catalogNamespace) || string.IsNullOrEmpty(catalogItemId) || string.IsNullOrEmpty(artifactId))
+		{
+			return;
+		}
+
+		string title = Title ?? string.Empty;
+
+		StatusCenterItem NewCard(ReturnResult status) => (verify, resume) switch
+		{
+			(true, _) => StatusCenterHelper.AddCard_EpicVerify(status, title),
+			(false, true) => StatusCenterHelper.AddCard_EpicResume(status, title),
+			_ => StatusCenterHelper.AddCard_EpicUpdate(status, title),
+		};
+
+		StatusCenterItem card = NewCard(ReturnResult.InProgress);
+		_epicDownloadCard = card;
+		_epicDownloadArtifactId = artifactId;
+		SetEpicOperationButtonsEnabled(false);
+
+		if (Play != null)
+			Play.IsEnabled = false;
+
+		CancellationToken operationToken = card.CancellationToken;
+		int pausedFlag = 0;
+		var resumeSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		void AttachCardHandlers(StatusCenterItem targetCard)
+		{
+			targetCard.OnPauseAsync = () =>
+			{
+				resumeSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+				Interlocked.Exchange(ref pausedFlag, 1);
+				return Task.CompletedTask;
+			};
+			targetCard.OnResumeAsync = () =>
+			{
+				resumeSignal.TrySetResult();
+				Interlocked.Exchange(ref pausedFlag, 0);
+				return Task.CompletedTask;
+			};
+		}
+
+		AttachCardHandlers(card);
+
+		int lastFilesCompleted = 0;
+		bool repairStarted = false;
+		var progress = new Progress<DownloadProgress>(downloadProgress =>
+		{
+			if (verify && !repairStarted && downloadProgress.IsApplying)
+			{
+				repairStarted = true;
+				card.SpeedGraphValues.Clear();
+				card.Progress.AddProcessedItemsCount(-lastFilesCompleted);
+				lastFilesCompleted = downloadProgress.FilesCompleted;
+				card.IconSource = new FontIconSource { Glyph = "\uE90F", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 16 };
+			}
+
+			card.Progress.TotalSize = downloadProgress.TotalBytes;
+			card.Progress.ItemsCount = downloadProgress.FilesTotal;
+			card.Progress.FileName = downloadProgress.FileName != null ? Path.GetFileName(downloadProgress.FileName.Replace('/', Path.DirectorySeparatorChar)) : null;
+
+			if (downloadProgress.FilesCompleted > lastFilesCompleted)
+			{
+				card.Progress.AddProcessedItemsCount(downloadProgress.FilesCompleted - lastFilesCompleted);
+				lastFilesCompleted = downloadProgress.FilesCompleted;
+			}
+
+			double? percent = downloadProgress.TotalBytes > 0
+				? downloadProgress.BytesDownloaded * 100.0 / downloadProgress.TotalBytes
+				: downloadProgress.FilesTotal > 0 ? downloadProgress.FilesCompleted * 100.0 / downloadProgress.FilesTotal : null;
+
+			card.Progress.Report(percent.HasValue ? Math.Clamp(percent.Value, 0, 100.0) : null);
+		});
+
+		Func<Task> waitWhilePausedAsync = async () =>
+		{
+			while (Volatile.Read(ref pausedFlag) != 0)
+			{
+				await resumeSignal.Task.WaitAsync(operationToken);
+			}
+		};
+
+		bool succeeded = false;
+		bool cancelled = false;
+
+		try
+		{
+			succeeded = verify
+				? await Task.Run(() => EpicGamesHelper.VerifyGameAsync(catalogNamespace, catalogItemId, artifactId, progress, waitWhilePausedAsync, operationToken))
+				: await Task.Run(() => EpicGamesHelper.UpdateGameAsync(catalogNamespace, catalogItemId, artifactId, progress, waitWhilePausedAsync, operationToken));
+		}
+		catch (OperationCanceledException)
+		{
+			cancelled = true;
+		}
+		catch (Exception ex)
+		{
+			LogHelper.LogError(ex, $"Failed to {(verify ? "verify" : "update")} Epic game");
+		}
+
+		StatusCenterHelper.RemoveItem(card);
+		_epicDownloadCard = null;
+		_epicDownloadArtifactId = null;
+		SetUpdateButton(_isComplete ? "Update" : "Resume", _isComplete ? UpdateGlyph : ResumeGlyph);
+		SetEpicOperationButtonsEnabled(true);
+
+		if (Play != null)
+			Play.IsEnabled = !_isGameRunning;
+
+		ReturnResult finalStatus = cancelled ? ReturnResult.Cancelled : succeeded ? ReturnResult.Success : ReturnResult.Failed;
+
+		if (verify && repairStarted)
+		{
+			StatusCenterHelper.AddCard_EpicRepair(finalStatus, title);
+		}
+		else
+		{
+			NewCard(finalStatus);
+		}
+
+		if (succeeded)
+		{
+			UpdateEpicTileAfterOperation();
+		}
+	}
+
+	private void UpdateEpicTileAfterOperation()
+	{
+		HeaderCarouselItem? tile = Items.OfType<HeaderCarouselItem>().FirstOrDefault(item =>
+			item.Launcher == "Epic Games"
+			&& string.Equals(item.ArtifactId, ArtifactId, StringComparison.OrdinalIgnoreCase)
+			&& string.Equals(item.InstallLocation, InstallLocation, StringComparison.OrdinalIgnoreCase));
+
+		if (tile == null)
+		{
+			return;
+		}
+
+		tile.IsComplete = true;
+		tile.UpdateIsAvailable = false;
+
+		if (ReferenceEquals(tile, _activeTile))
+		{
+			_isComplete = true;
+			UpdateIsAvailable = false;
+			SetUpdateButton("Update", UpdateGlyph);
 		}
 	}
 
@@ -2475,7 +2540,11 @@ public partial class HeaderCarousel : ItemsControl
 
 			DispatcherQueue.TryEnqueue(() =>
 			{
-				Play?.IsEnabled = !isRunning;
+				_isGameRunning = isRunning;
+				Play?.IsEnabled = !isRunning && !IsEpicOperationRunningForSelectedTile();
+
+				if (Verify != null)
+					Verify.Visibility = VerifyIsAvailable && !isRunning ? Visibility.Visible : Visibility.Collapsed;
 
 				if (StopProcesses != null && !servicesState)
 					StopProcesses.Visibility = isRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -2499,7 +2568,7 @@ public partial class HeaderCarousel : ItemsControl
 					}
 					else if (!isRunning && epicGameStartTimes.TryGetValue(ArtifactId, out DateTime startTime))
 					{
-						EpicGamesHelper.AddPlaytime(ArtifactId, startTime, (artId, newPlaytime) =>
+						_ = EpicGamesHelper.AddPlaytimeAsync(ArtifactId, startTime, (artId, newPlaytime) =>
 						{
 							foreach (object? item in Items)
 							{

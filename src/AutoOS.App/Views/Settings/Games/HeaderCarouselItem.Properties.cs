@@ -81,6 +81,15 @@ public partial class HeaderCarouselItem
 	public static readonly DependencyProperty UpdateIsAvailableProperty =
 		DependencyProperty.Register(nameof(UpdateIsAvailable), typeof(bool), typeof(HeaderCarouselItem), new PropertyMetadata(false));
 
+	public bool IsComplete
+	{
+		get => (bool)GetValue(IsCompleteProperty);
+		set => SetValue(IsCompleteProperty, value);
+	}
+
+	public static readonly DependencyProperty IsCompleteProperty =
+		DependencyProperty.Register(nameof(IsComplete), typeof(bool), typeof(HeaderCarouselItem), new PropertyMetadata(true));
+
 	public double Rating
 	{
 		get => (double)GetValue(RatingProperty);

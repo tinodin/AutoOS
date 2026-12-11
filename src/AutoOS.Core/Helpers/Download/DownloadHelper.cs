@@ -210,6 +210,19 @@ public static partial class DownloadHelper
 				};
 			}
 
+			string stalePartFile = destination + ".download";
+
+			if (File.Exists(stalePartFile))
+			{
+				try
+				{
+					File.Delete(stalePartFile);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+				}
+			}
+
 			DownloadBuilder downloadBuilder = DownloadBuilder.New()
 				.WithUrl(url)
 				.WithDirectory(path)

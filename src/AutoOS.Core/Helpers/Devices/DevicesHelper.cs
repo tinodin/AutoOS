@@ -179,6 +179,8 @@ public static partial class DevicesHelper
 				else if (pnpDeviceId.Contains("PID_"))
 					deviceId = pnpDeviceId.Substring(pnpDeviceId.IndexOf("PID_") + 4, 4).ToLowerInvariant();
 
+				if (category == DeviceCategory.Gpu && PciIds.Lookup(vendorId, deviceId) == null) continue;
+
 				string registryPath = $@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{GetDeviceRegistryPropertyString(deviceInfoSetHandle, &deviceInfoData, SPDRP_DRIVER)}";
 
 				string? driverVersion = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(registryPath["HKEY_LOCAL_MACHINE\\".Length..])?.GetValue("DriverVersion")?.ToString();

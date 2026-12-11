@@ -27,6 +27,11 @@ CreateEventW
 CreateFileW
 CreateProcessWithToken
 CreateService
+CredDelete
+CredFree
+CredReadW
+CredWriteW
+CREDENTIALW
 CryptProtectData
 CryptUnprotectData
 DEVICE_STATE

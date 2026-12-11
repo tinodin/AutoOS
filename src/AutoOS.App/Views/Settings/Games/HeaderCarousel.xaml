@@ -427,11 +427,29 @@
 											<FontIcon
 												Margin="0,0,8,0"
 												FontSize="12"
-												Glyph="&#xEDAB;" />
+												Glyph="{TemplateBinding UpdateButtonGlyph}" />
 											<TextBlock
 												Margin="0,-1,0,0"
 												Style="{StaticResource BodyStrongTextBlockStyle}"
-												Text="Update" />
+												Text="{TemplateBinding UpdateButtonText}" />
+										</StackPanel>
+									</Button>
+									<Button
+										x:Name="Verify"
+										Padding="48,12"
+										CornerRadius="20"
+										Style="{StaticResource WhiteButtonStyle}"
+										Visibility="Collapsed"
+										XYFocusUp="{Binding ElementName=PART_ScrollViewer}">
+										<StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+											<FontIcon
+												Margin="0,0,8,0"
+												FontSize="12"
+												Glyph="&#xE9D9;" />
+											<TextBlock
+												Margin="0,-1,0,0"
+												Style="{StaticResource BodyStrongTextBlockStyle}"
+												Text="Verify" />
 										</StackPanel>
 									</Button>
 									<Button

@@ -26,7 +26,10 @@
 				<ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.png" />
 			</TitleBar.IconSource>
 			<TitleBar.RightHeader>
-				<dev:StatusCenterButton x:Name="AppStatusCenterButton" ToolTipService.ToolTip="Status center (Ctrl+Alt+S)">
+				<dev:StatusCenterButton
+					x:Name="AppStatusCenterButton"
+					SizeUnitFormat="DecimalUnits"
+					ToolTipService.ToolTip="Status center (Ctrl+Alt+S)">
 					<dev:StatusCenterButton.KeyboardAccelerators>
 						<KeyboardAccelerator
 							Key="S"

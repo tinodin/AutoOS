@@ -1,6 +1,7 @@
 using AutoOS.App.Common;
 using AutoOS.App.Views.Installer.Stages;
 using AutoOS.App.Views.Updater;
+using AutoOS.Core.Helpers.Games;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WinRT;
@@ -63,7 +64,7 @@ public sealed partial class AppsPage : Page
 
 		var launchersList = new List<GridViewItem>
 		{
-			new() { Text = "Epic Games", ImageSource = "ms-appx:///Assets/FluentIcons/Apps/Launchers/Epicgames.png", IsInstalled = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Epic Games", "Launcher", "Portal", "Binaries", "Win64", "EpicGamesLauncher.exe")) },
+			new() { Text = "Epic Games", ImageSource = "ms-appx:///Assets/FluentIcons/Apps/Launchers/Epicgames.png", IsInstalled = EpicGamesHelper.IsInstalled },
 			new() { Text = "Steam", ImageSource = "ms-appx:///Assets/FluentIcons/Apps/Launchers/Steam.png", IsInstalled = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe")) },
 			new() { Text = "Riot Client", ImageSource = "ms-appx:///Assets/FluentIcons/Apps/Launchers/RiotClient.png", IsInstalled = File.Exists(Path.Combine(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.System))!, "Riot Games", "Riot Client", "RiotClientServices.exe")) },
 			new() { Text = "Ubisoft Connect", ImageSource = "ms-appx:///Assets/FluentIcons/Apps/Launchers/UbisoftConnect.png", IsInstalled = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Ubisoft", "Ubisoft Game Launcher", "UbisoftConnect.exe")) },

@@ -6,7 +6,7 @@ public enum GameMediaType
 	Video
 }
 
-public class GameMediaModel
+public sealed class GameMediaModel
 {
 	public GameMediaType MediaType { get; set; }
 	public string? Url { get; set; }

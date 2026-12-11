@@ -66,6 +66,37 @@ public partial class HeaderCarousel
 		Play.Visibility = UpdateIsAvailable ? Visibility.Collapsed : Visibility.Visible;
 	}
 
+	public bool VerifyIsAvailable
+	{
+		get => (bool)GetValue(VerifyIsAvailableProperty);
+		set
+		{
+			SetValue(VerifyIsAvailableProperty, value);
+			Verify.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+		}
+	}
+
+	public static readonly DependencyProperty VerifyIsAvailableProperty =
+		DependencyProperty.Register(nameof(VerifyIsAvailable), typeof(bool), typeof(HeaderCarousel), new PropertyMetadata(false));
+
+	public string UpdateButtonText
+	{
+		get => (string)GetValue(UpdateButtonTextProperty);
+		set => SetValue(UpdateButtonTextProperty, value);
+	}
+
+	public static readonly DependencyProperty UpdateButtonTextProperty =
+		DependencyProperty.Register(nameof(UpdateButtonText), typeof(string), typeof(HeaderCarousel), new PropertyMetadata("Update"));
+
+	public string UpdateButtonGlyph
+	{
+		get => (string)GetValue(UpdateButtonGlyphProperty);
+		set => SetValue(UpdateButtonGlyphProperty, value);
+	}
+
+	public static readonly DependencyProperty UpdateButtonGlyphProperty =
+		DependencyProperty.Register(nameof(UpdateButtonGlyph), typeof(string), typeof(HeaderCarousel), new PropertyMetadata("\uEDAB"));
+
 	public double Rating
 	{
 		get => (double)GetValue(RatingProperty);

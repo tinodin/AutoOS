@@ -239,4 +239,63 @@ public static class StatusCenterHelper
 			subHeader,
 			returnStatus,
 			"\uE777");
+
+	public static StatusCenterItem AddCard_EpicInstall(ReturnResult returnStatus, string title)
+		=> AddCard_EpicOperation(returnStatus, title, "install", "Installing", "Installed", "\uE896");
+
+	public static StatusCenterItem AddCard_EpicUpdate(ReturnResult returnStatus, string title)
+		=> AddCard_EpicOperation(returnStatus, title, "update", "Updating", "Updated", "\uE896");
+
+	public static StatusCenterItem AddCard_EpicResume(ReturnResult returnStatus, string title)
+		=> AddCard_EpicOperation(returnStatus, title, "resume", "Resuming", "Resumed", "\uE896");
+
+	public static StatusCenterItem AddCard_EpicVerify(ReturnResult returnStatus, string title)
+		=> AddCard_EpicOperation(returnStatus, title, "verify", "Verifying", "Verified", "\uE9D9", "Repairing");
+
+	public static StatusCenterItem AddCard_EpicRepair(ReturnResult returnStatus, string title)
+		=> AddCard_EpicOperation(returnStatus, title, "repair", "Repairing", "Repaired", "\uE90F");
+
+	private static StatusCenterItem AddCard_EpicOperation(ReturnResult returnStatus, string title, string action, string actionIng, string actionPast, string glyph, string? repairIng = null)
+	{
+
+		if (returnStatus != ReturnResult.InProgress)
+		{
+			return AddCard(
+				returnStatus switch
+				{
+					ReturnResult.Success => $"{actionPast} \"{title}\"",
+					ReturnResult.Cancelled => $"Cancelled {char.ToLowerInvariant(actionIng[0])}{actionIng[1..]} \"{title}\"",
+					_ => $"Failed to {action} \"{title}\"",
+				},
+				returnStatus == ReturnResult.Cancelled ? $"The {action} operation was cancelled." : null,
+				returnStatus,
+				glyph);
+		}
+
+		StatusCenterItem card = AddCard(
+			$"{actionIng} \"{title}\"",
+			null,
+			ReturnResult.InProgress,
+			null,
+			canProvideProgress: true,
+			update: (item, progress) =>
+			{
+				string message = progress.TotalSize > 0
+					? $"{progress.ProcessedSize.ToSizeString(item.SizeUnitFormat)} of {progress.TotalSize.ToSizeString(item.SizeUnitFormat)} processed"
+					: $"{progress.ProcessedItemsCount} of {progress.ItemsCount} files processed";
+
+				string header = repairIng != null && progress.TotalSize > 0
+					? $"{repairIng} \"{title}\""
+					: $"{actionIng} \"{title}\"";
+
+				return (header, string.Empty, message);
+			});
+
+		card.Message = "Discovering files...";
+		card.IconSource = new FontIconSource { Glyph = glyph, FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 16 };
+		card.IsPausable = true;
+		card.Progress.EnumerationCompleted = true;
+
+		return card;
+	}
 }

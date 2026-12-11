@@ -339,9 +339,11 @@ public static partial class SchedulingHelper
 
 		var masks = new Dictionary<DeviceCategory, ulong>();
 		List<CpuCore> pCores = topology.PCores;
-		int cores = pCores.Count;
+		List<CpuCore> eCores = topology.ECores;
+		int pCount = pCores.Count;
+		int eCount = eCores.Count;
 
-		if (cores == 2)
+		if (pCount == 2 && eCount == 0)
 		{
 			ulong core0Mask = pCores[0].Threads.First().BitMask;
 			masks[DeviceCategory.AudioController] = core0Mask;
@@ -349,36 +351,53 @@ public static partial class SchedulingHelper
 			masks[DeviceCategory.Xhci] = core0Mask;
 			masks[DeviceCategory.NetworkAdapter] = core0Mask;
 		}
-		else if (cores >= 4)
+		else if (pCount >= 4 || (pCount >= 2 && eCount > 0))
 		{
-			bool gpuSupportsTwoCores = DevicesHelper.GetDevices(DeviceCategory.Gpu)
+			bool gpuSupportsTwoCores = pCount >= 3 && DevicesHelper.GetDevices(DeviceCategory.Gpu)
 				.Any(gpu => GetCapabilities(gpu).MaxMsiLimit >= 2);
 
-			var ordered = pCores
+			var orderedPCores = pCores
 				.Select((core, index) =>
 				{
 					bool isCore0 = core.Threads.Any(thread => thread.LogicalProcessorIndex == 0);
 					int rank = core.Threads.Select(thread => thread.CppcRating?.Rank).FirstOrDefault(r => r.HasValue) ?? 0;
 					bool isRank1 = rank == 1;
-					int tier = cores == 4
+					int tier = pCount == 4 && eCount == 0
 						? (isRank1 ? 1 : 0)
 						: (!isRank1 ? (!isCore0 ? 0 : 1) : (!isCore0 ? 2 : 3));
 
-					return (BitMask: core.Threads.First().BitMask, Tier: tier, Rank: rank, Index: index);
+					return (core.Threads.First().BitMask, Tier: tier, Rank: rank, Index: index);
 				})
 				.OrderBy(core => core.Tier)
 				.ThenByDescending(core => core.Rank)
 				.ThenByDescending(core => core.Index)
 				.ToList();
 
-			int gpuCoreCount = gpuSupportsTwoCores ? 2 : 1;
-			ulong gpuMask = ordered[0].BitMask;
-			if (gpuCoreCount == 2)
-				gpuMask |= ordered[1].BitMask;
+			var orderedECores = eCores
+				.Select((core, index) => (
+					BitMask: core.Threads.First().BitMask,
+					Rank: core.Threads.Select(thread => thread.CppcRating?.Rank).FirstOrDefault(r => r.HasValue) ?? 0,
+					Index: index))
+				.OrderByDescending(core => core.Rank)
+				.ThenByDescending(core => core.Index)
+				.ToList();
 
-			ulong nicMask = ordered[gpuCoreCount].BitMask;
-			ulong xhciMask = ordered[cores == 4 && gpuSupportsTwoCores ? gpuCoreCount : gpuCoreCount + 1].BitMask;
-			ulong audioMask = ordered[cores == 4 && gpuSupportsTwoCores ? 3 : gpuCoreCount + 2].BitMask;
+			int gpuCoreCount = gpuSupportsTwoCores ? 2 : 1;
+			ulong gpuMask = orderedPCores[0].BitMask;
+			if (gpuCoreCount == 2)
+				gpuMask |= orderedPCores[1].BitMask;
+
+			var remainingPCores = orderedPCores.Skip(gpuCoreCount).ToList();
+			List<ulong> devicePool =
+			[
+				.. remainingPCores.Where(core => core.Tier == 0).Select(core => core.BitMask),
+				.. orderedECores.Select(core => core.BitMask),
+				.. remainingPCores.Where(core => core.Tier > 0).Select(core => core.BitMask),
+			];
+
+			ulong nicMask = devicePool[0];
+			ulong xhciMask = devicePool[devicePool.Count >= 3 ? 1 : 0];
+			ulong audioMask = devicePool[devicePool.Count >= 3 ? 2 : 1];
 
 			masks[DeviceCategory.AudioController] = audioMask;
 			masks[DeviceCategory.Gpu] = gpuMask;

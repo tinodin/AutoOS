@@ -1,6 +1,6 @@
 namespace AutoOS.Core.Data.Models.Games;
 
-public class GameModel
+public sealed class GameModel
 {
 	public string Id { get; set; } = string.Empty;
 	public string? ImageUrl { get; set; }
@@ -8,6 +8,7 @@ public class GameModel
 	public string? Title { get; set; }
 	public string? Developers { get; set; }
 	public bool UpdateIsAvailable { get; set; }
+	public bool IsComplete { get; set; } = true;
 	public double Rating { get; set; }
 	public string PlayTime { get; set; } = "0m";
 	public string? AgeRatingUrl { get; set; }

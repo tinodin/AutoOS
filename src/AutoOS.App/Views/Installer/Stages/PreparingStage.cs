@@ -335,21 +335,31 @@ public static partial class PreparingStage
 				}
 			});
 
-		bool epicGamesGames = false;
-		FileInfo? epicLauncherFile = DriveInfo.GetDrives()
+		bool epicGamesGames = DriveInfo.GetDrives()
 			.Where(d => d.DriveType == DriveType.Fixed && d.Name != systemDrive)
-			.Select(d => Path.Combine(d.Name, "ProgramData", "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat"))
-			.Where(File.Exists)
-			.Select(path => new FileInfo(path))
-			.OrderByDescending(f => f.LastWriteTime)
-			.FirstOrDefault();
+			.SelectMany(d =>
+			{
+				string usersPath = Path.Combine(d.Name, "Users");
+				if (!Directory.Exists(usersPath))
+					return [];
 
-		if (epicLauncherFile != null)
-		{
-			string jsonContent = await File.ReadAllTextAsync(epicLauncherFile.FullName);
-			var jsonObject = JsonNode.Parse(jsonContent);
-			epicGamesGames = jsonObject?["InstallationList"] is JsonArray installationList && installationList.Count > 0;
-		}
+				return Directory.GetDirectories(usersPath)
+					.Select(userDir => Path.Combine(userDir, "AppData", "Local", "com.epicgames.eglv2", "installations.jsonl"))
+					.Where(File.Exists);
+			})
+			.SelectMany(path => File.ReadLines(path))
+			.Any(line =>
+			{
+				try
+				{
+					var record = JsonNode.Parse(line) as JsonObject;
+					return record?["complete"]?.GetValue<bool>() == true && record["deleted"]?.GetValue<bool>() != true;
+				}
+				catch
+				{
+					return false;
+				}
+			});
 
 		bool steamGames = DriveInfo.GetDrives()
 			.Where(d => d.DriveType == DriveType.Fixed && d.Name != systemDrive)
