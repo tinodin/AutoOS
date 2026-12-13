@@ -56,6 +56,7 @@ public static partial class StoreHelper
 			Directory.CreateDirectory(folderPath);
 
 			const int maxAttempts = 3;
+			string? lastError = null;
 			for (int attempt = 1; attempt <= maxAttempts; attempt++)
 			{
 				try
@@ -63,14 +64,14 @@ public static partial class StoreHelper
 					List<StoreInfo> files = await GetFiles(identifier, category, index);
 					if (files.Count == 0)
 					{
-						LogHelper.LogError(new Exception($"[StoreHelper] No files found for {identifier}"), actionTitle: $"[StoreHelper] Download failed for {identifier}");
-						return;
+						lastError = "no files found";
+						continue;
 					}
 					StoreInfo main = files.First();
 					if (string.IsNullOrEmpty(main.ResourceUri))
 					{
-						LogHelper.LogError(new Exception($"[StoreHelper] No download URL resolved for {identifier}"), actionTitle: $"[StoreHelper] Download failed for {identifier}");
-						return;
+						lastError = "no download URL resolved";
+						continue;
 					}
 
 					await DownloadHelper.Download(main.ResourceUri, folderPath, reporter: reporter);
@@ -78,10 +79,11 @@ public static partial class StoreHelper
 				}
 				catch (Exception ex)
 				{
-					if (attempt == maxAttempts)
-						LogHelper.LogError(ex, actionTitle: $"[StoreHelper] Download failed for {identifier}");
+					lastError = ex.Message;
 				}
 			}
+
+			LogHelper.LogError(new Exception($"[StoreHelper] Download failed for {identifier}: {lastError}"), actionTitle: $"[StoreHelper] Download failed for {identifier}");
 		}
 
 	public static async Task Install(string identifier)
@@ -99,8 +101,20 @@ public static partial class StoreHelper
 
 			if (allFiles.Count == 0)
 			{
-				LogHelper.LogError(new Exception($"[StoreHelper] No package files found for {identifier}"), actionTitle: $"[StoreHelper] Installation failed for {identifier}");
-				return;
+				await Download(identifier);
+
+				allFiles = [.. Directory.GetFiles(folderPath, "*.*", SearchOption.TopDirectoryOnly)
+					.Where(file =>
+						file.EndsWith(".appx", StringComparison.OrdinalIgnoreCase) ||
+						file.EndsWith(".appxbundle", StringComparison.OrdinalIgnoreCase) ||
+						file.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) ||
+						file.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase))];
+
+				if (allFiles.Count == 0)
+				{
+					LogHelper.LogError(new Exception($"[StoreHelper] No package files found for {identifier}"), actionTitle: $"[StoreHelper] Installation failed for {identifier}");
+					return;
+				}
 			}
 
 			string mainPath = allFiles.FirstOrDefault(file => Path.GetFileName(file).StartsWith(identifier.Split('_')[0], StringComparison.OrdinalIgnoreCase)) ?? allFiles[0];
@@ -376,7 +390,13 @@ public static partial class StoreHelper
 
 			foreach (Package? package in manager.FindPackagesForUser(string.Empty, packageFamilyName))
 			{
-				await manager.RemovePackageAsync(package.Id.FullName, RemovalOptions.RemoveForAllUsers);
+				try
+				{
+					await manager.RemovePackageAsync(package.Id.FullName, RemovalOptions.RemoveForAllUsers);
+				}
+				catch (COMException ex) when (ex.HResult == unchecked((int)0x80073CF1))
+				{
+				}
 			}
 		}
 		catch (UnauthorizedAccessException)

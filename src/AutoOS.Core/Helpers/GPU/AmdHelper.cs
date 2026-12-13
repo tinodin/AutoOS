@@ -104,7 +104,7 @@ public static partial class AmdHelper
 			// install amd driver
             (device.HasDriver ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "AMD", "driver", "Setup.exe"), Arguments = "-install", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), null),
 			(device.HasDriver ? $"Updating to AMD driver {newestVersion}" : $"Installing AMD driver {newestVersion}", async () => await Task.Delay(3000), null),
-			("Cleaning up AMD files", async () => { string path = Path.Combine(Path.GetTempPath(), "AMD"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
+			("Cleaning up AMD files", () => FileSystemHelper.DeleteDirectory(Path.Combine(Path.GetTempPath(), "AMD")), null)
 		};
 
 		return actions;

@@ -2,6 +2,7 @@ using AutoOS.App.Common;
 using AutoOS.App.Data.Contracts.GPU;
 using AutoOS.App.Data.Models.GPU;
 using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Helpers;
 using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
@@ -78,7 +79,7 @@ public static class GraphicsStage
 			("Installing MSI Afterburner", async () => ShortcutHelper.Create(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "Users", "Default", "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "MSI Afterburner", "SDK", "MSI Afterburner localization reference.lnk"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "SDK", "Doc", "Localization reference.pdf")), null),
 			("Installing MSI Afterburner", async () => ShortcutHelper.Create(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "Users", "Default", "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "MSI Afterburner", "SDK", "MSI Afterburner skin format reference.lnk"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "SDK", "Doc", "USF skin format reference.pdf")), null),
 			("Installing MSI Afterburner", async () => ShortcutHelper.Create(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "Users", "Default", "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "MSI Afterburner", "SDK", "Samples.lnk"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "SDK", "Samples")), null),
-			("Cleaning up MSI Afterburner files", async () => { string path = Path.Combine(Path.GetTempPath(), "MSI Afterburner.zip"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
+			("Cleaning up MSI Afterburner files", () => FileSystemHelper.DeleteFile(Path.Combine(Path.GetTempPath(), "MSI Afterburner.zip")), null),
 
 			// import msi afterburner profile
 			("Importing MSI Afterburner profile", async () => File.Copy(localSettings.Values["MsiProfile"]?.ToString() ?? "", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MSI Afterburner", "Profiles", Path.GetFileName(localSettings.Values["MsiProfile"]?.ToString() ?? ""))), () => MSI == true),
@@ -113,9 +114,9 @@ public static class GraphicsStage
 			("Installing OBS Studio", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\OBS Studio", "UninstallString", @$"""{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "uninstall.exe")}""", RegistryValueKind.String), null),
 			("Installing OBS Studio", async () => RegistryHelper.SetValue(RegistryHelper.Identity.TrustedInstaller, @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\OBS Studio", "QuietUninstallString", @$"""{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "uninstall.exe")}"" /S", RegistryValueKind.String), null),
 			("Installing OBS Studio", async () => ShortcutHelper.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Windows", "Start Menu", "Programs", "OBS Studio.lnk"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit", "obs64.exe"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio", "bin", "64bit")), null),
-			("Cleaning up OBS Studio files", async () => { string path = Path.Combine(Path.GetTempPath(), "OBS-Studio-Windows-x64-Installer.exe"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
-			("Cleaning up OBS Studio files", async () => { string path = Path.Combine(Path.GetTempPath(), "obs-studio.zip"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
-			("Cleaning up OBS Studio files", async () => { string path = Path.Combine(Path.GetTempPath(), "obs-studio"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
+			("Cleaning up OBS Studio files", () => FileSystemHelper.DeleteFile(Path.Combine(Path.GetTempPath(), "OBS-Studio-Windows-x64-Installer.exe")), null),
+			("Cleaning up OBS Studio files", () => FileSystemHelper.DeleteFile(Path.Combine(Path.GetTempPath(), "obs-studio.zip")), null),
+			("Cleaning up OBS Studio files", () => FileSystemHelper.DeleteDirectory(Path.Combine(Path.GetTempPath(), "obs-studio")), null)
 		};
 
 		var gpus = PreparingStage.GPUs.Where(gpu => gpu.Install).ToList();

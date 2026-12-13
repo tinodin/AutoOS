@@ -44,7 +44,11 @@ internal static class DownloadStateHelper
 
 		for (int i = operations.Count - 1; i >= 0; i--)
 		{
-			if (string.Equals(operations[i]?["op_id"]?.GetValue<string>(), opId, StringComparison.OrdinalIgnoreCase))
+			if (operations[i] is JsonObject entry
+				&& entry["op_id"] is JsonValue opIdNode
+				&& opIdNode.GetValueKind() == JsonValueKind.String
+				&& opIdNode.TryGetValue<string>(out string? entryOpId)
+				&& string.Equals(entryOpId, opId, StringComparison.OrdinalIgnoreCase))
 			{
 				operations.RemoveAt(i);
 			}

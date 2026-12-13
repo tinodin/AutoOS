@@ -82,9 +82,13 @@ public static partial class EpicGamesHelper
 
 		if (accessToken.ExpiresAt > 0L && now >= accessToken.ExpiresAt)
 		{
-			if (!await SessionHelper.TryRefreshAccessTokenAsync(DataDirectory))
+			(bool refreshed, string? refreshError) = await SessionHelper.TryRefreshAccessTokenAsync(DataDirectory);
+
+			if (!refreshed)
 			{
-				LogHelper.LogError(new UnauthorizedAccessException("The cached Epic Games access token has expired."), "The Epic Games Launcher has to refresh its session before the library can be loaded.");
+				LogHelper.LogError(
+					new UnauthorizedAccessException($"The cached Epic Games access token has expired. Refresh failed: {refreshError ?? "unknown error"}."),
+					"The Epic Games Launcher has to refresh its session before the library can be loaded.");
 
 				return null;
 			}
@@ -118,6 +122,17 @@ public static partial class EpicGamesHelper
 			}
 
 			Account? account = GetActiveAccount();
+
+			if (account == null)
+			{
+				string? savedAccountId = SessionHelper.GetSavedAccounts(DataDirectory).FirstOrDefault()?.AccountId;
+
+				if (!string.IsNullOrEmpty(savedAccountId) && SessionHelper.RestoreSession(DataDirectory, savedAccountId))
+				{
+					account = GetActiveAccount();
+				}
+			}
+
 			string? accessToken = await GetAccessTokenAsync();
 
 			if (account == null || accessToken == null)

@@ -17,6 +17,17 @@ namespace AutoOS.Core.Helpers.GPU;
 
 public static partial class IntelHelper
 {
+	private static readonly string[] Intel3 = ["3rd Gen Core processor", "Ivy Bridge"];
+	private static readonly string[] Intel4To5 = ["4th Gen Core Processor", "4th Generation", "E3-1200 V3", "Crystal Well", "Haswell", "Broadwell"];
+	private static readonly string[] Intel6 = ["Skylake", "Apollo Lake", "Gemini Lake", "HD Graphics 51", "HD Graphics 52", "HD Graphics 53", "Iris Graphics 555", "Iris Pro Graphics 580"];
+	private static readonly string[] Intel7To10 = ["Kaby Lake", "Coffee Lake", "Whiskey Lake", "Comet Lake", "Ice Lake", "Lakefield", "Elkhart Lake", "Jasper Lake", "HD Graphics 6", "UHD Graphics 6", "Iris Plus Graphics 6"];
+	private static readonly string[] Intel11To14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "UHD Graphics", "Iris Plus Graphics G7", "11th Gen Core Processor", "12th Gen Core Processor", "13th Gen Core Processor", "14th Gen Core Processor"];
+	private static readonly string[] IntelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake", "DG2", "Xe Graphics", "ACMP"];
+
+	private static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
+
+	private static bool MatchesCodename(string codename, string[] generations) => generations.Any(c => Normalize(codename).Contains(Normalize(c)));
+
 	[GeneratedRegex(@"(\d+\.\d+\.\d+\.\d+)\s*\(Latest\)", RegexOptions.IgnoreCase)]
 	private static partial Regex VersionRegex();
 
@@ -42,21 +53,12 @@ public static partial class IntelHelper
 		string newestVersion = string.Empty;
 		string newestDownloadUrl = string.Empty;
 
-		static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
-
-		string[] intel3 = ["3rd Gen Core processor", "Ivy Bridge"];
-		string[] intel4to5 = ["4th Gen Core Processor", "Crystal Well", "Haswell", "Broadwell"];
-		string[] intel6 = ["Skylake", "Apollo Lake"];
-		string[] intel7to10 = ["Kaby Lake", "Coffee Lake", "Whiskey Lake", "Comet Lake", "Ice Lake", "Lakefield", "Elkhart Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor"];
-		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake", "DG2"];
-
-		bool is3rd = intel3.Any(c => Normalize(codename).Contains(Normalize(c)));
-		bool is4to5 = intel4to5.Any(c => Normalize(codename).Contains(Normalize(c)));
-		bool is6th = intel6.Any(c => Normalize(codename).Contains(Normalize(c)));
-		bool is7to10 = intel7to10.Any(c => Normalize(codename).Contains(Normalize(c)));
-		bool is11to14 = intel11to14.Any(c => Normalize(codename).Contains(Normalize(c)));
-		bool isArc = intelArc.Any(c => Normalize(codename).Contains(Normalize(c)));
+		bool is3rd = MatchesCodename(codename, Intel3);
+		bool is4to5 = MatchesCodename(codename, Intel4To5);
+		bool is6th = MatchesCodename(codename, Intel6);
+		bool is7to10 = MatchesCodename(codename, Intel7To10);
+		bool is11to14 = MatchesCodename(codename, Intel11To14);
+		bool isArc = MatchesCodename(codename, IntelArc);
 
 		if (is3rd)
 			driverPageUrl = "https://www.intel.com/content/www/us/en/download/18606/intel-graphics-driver-for-windows-15-33.html";
@@ -105,30 +107,12 @@ public static partial class IntelHelper
 	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> InstallActions(Device device, Gpu gpu, string newestVersion, string newestDownloadUrl, IStatusReporter? reporter = null)
 	{
 		string codename = gpu.Codename;
-		static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
 
-		string[] intel3 = ["3rd Gen Core processor", "Ivy Bridge"];
-		string[] intel4to5 = ["Crystal Well", "Haswell", "Broadwell"];
-		string[] intel6 = ["Skylake", "Apollo Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor", "13th Gen Core Processor", "14th Gen Core Processor"];
-		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake"];
-
-		bool Intel_3rd = false;
-		bool Intel_4th_5th = false;
-		bool Intel_6th = false;
-		bool Intel_11th_14th = false;
-		bool Intel_Arc = false;
-
-		if (intel3.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_3rd = true;
-		else if (intel4to5.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_4th_5th = true;
-		else if (intel6.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_6th = true;
-		if (intel11to14.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_11th_14th = true;
-		if (intelArc.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_Arc = true;
+		bool Intel_3rd = MatchesCodename(codename, Intel3);
+		bool Intel_4th_5th = !Intel_3rd && MatchesCodename(codename, Intel4To5);
+		bool Intel_6th = !Intel_3rd && !Intel_4th_5th && MatchesCodename(codename, Intel6);
+		bool Intel_11th_14th = MatchesCodename(codename, Intel11To14);
+		bool Intel_Arc = MatchesCodename(codename, IntelArc);
 
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{
@@ -152,7 +136,7 @@ public static partial class IntelHelper
 			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "igxpin.exe"), Arguments = "-s", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == true || Intel_4th_5th == true),
 			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "INTEL", "driver", "Installer.exe"), Arguments = "/silent", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), () => Intel_3rd == false && Intel_4th_5th == false),
 			(device.HasDriver ?  $"Updating to INTEL driver {newestVersion}" : $"Installing INTEL driver {newestVersion}", async () => await Task.Delay(3000), null),
-			("Cleaning up INTEL files", async () => { string path = Path.Combine(Path.GetTempPath(), "INTEL"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
+			("Cleaning up INTEL files", () => FileSystemHelper.DeleteDirectory(Path.Combine(Path.GetTempPath(), "INTEL")), null)
 		};
 
 		return actions;
@@ -161,31 +145,12 @@ public static partial class IntelHelper
 	public static List<(string Title, Func<Task> Action, Func<bool>? Condition)> TweakActions(Device device, Gpu gpu)
 	{
 		string codename = gpu.Codename;
-		static string Normalize(string s) => s.Replace(" ", "").Replace("-", "").ToLowerInvariant();
 
-		string[] intel3 = ["3rd Gen Core processor", "Ivy Bridge"];
-		string[] intel4to5 = ["Crystal Well", "Haswell", "Broadwell"];
-		string[] intel6 = ["Skylake", "Apollo Lake"];
-		string[] intel7to10 = ["Kaby Lake", "Coffee Lake", "Whiskey Lake", "Comet Lake", "Ice Lake", "Lakefield", "Elkhart Lake"];
-		string[] intel11to14 = ["Tiger Lake", "Rocket Lake", "Alder Lake", "Raptor Lake", "DG1", "11th Gen Core Processor", "12th Gen Core Processor", "13th Gen Core Processor", "14th Gen Core Processor"];
-		string[] intelArc = ["Arc", "Battlemage", "Meteor Lake", "Lunar Lake", "Arrow Lake", "Panther Lake"];
-
-		bool Intel_3rd = false;
-		bool Intel_4th_5th = false;
-		bool Intel_6th = false;
-		bool Intel_7th_10th = false;
-		bool Intel_11th_14th = false;
-
-		if (intel3.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_3rd = true;
-		else if (intel4to5.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_4th_5th = true;
-		else if (intel6.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_6th = true;
-		else if (intel7to10.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_7th_10th = true;
-		else if (intel11to14.Any(c => Normalize(codename).Contains(Normalize(c))))
-			Intel_11th_14th = true;
+		bool Intel_3rd = MatchesCodename(codename, Intel3);
+		bool Intel_4th_5th = !Intel_3rd && MatchesCodename(codename, Intel4To5);
+		bool Intel_6th = !Intel_3rd && !Intel_4th_5th && MatchesCodename(codename, Intel6);
+		bool Intel_7th_10th = !Intel_3rd && !Intel_4th_5th && !Intel_6th && MatchesCodename(codename, Intel7To10);
+		bool Intel_11th_14th = !Intel_3rd && !Intel_4th_5th && !Intel_6th && !Intel_7th_10th && MatchesCodename(codename, Intel11To14);
 
 		var actions = new List<(string Title, Func<Task> Action, Func<bool>? Condition)>
 		{

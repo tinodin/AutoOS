@@ -1,4 +1,5 @@
 using AutoOS.Core.Data.Models.Devices;
+using AutoOS.Core.Helpers;
 using AutoOS.Core.Helpers.Devices;
 using AutoOS.Core.Helpers.Download;
 using AutoOS.Core.Helpers.Extract;
@@ -52,8 +53,8 @@ public static class AudioStage
 			("Installing Dolby AC-3 Feature on Demand", async () => ServicesHelper.StopService("TiWorker"), null),
 			("Installing Dolby AC-3 Feature on Demand", async () => ServicesHelper.StopService("TrustedInstaller"), null),
 			("Installing Dolby AC-3 Feature on Demand", async () => await Process.Start(new ProcessStartInfo { FileName = "dism.exe", Arguments = $@"/online /Add-Package /PackagePath:""{Path.Combine(Path.GetTempPath(), @"Dolby-AC-3-FoD\update.mum")}"" /norestart", UseShellExecute = false, CreateNoWindow = true })!.WaitForExitAsync(), null),
-			("Cleaning up Dolby AC-3 Feature on Demand files", async () => { string path = Path.Combine(Path.GetTempPath(), "Dolby-AC-3-FoD.zip"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => File.Delete(path)); }, null),
-			("Cleaning up Dolby AC-3 Feature on Demand files", async () => { string path = Path.Combine(Path.GetTempPath(), "Dolby-AC-3-FoD"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
+			("Cleaning up Dolby AC-3 Feature on Demand files", () => FileSystemHelper.DeleteFile(Path.Combine(Path.GetTempPath(), "Dolby-AC-3-FoD.zip")), null),
+			("Cleaning up Dolby AC-3 Feature on Demand files", () => FileSystemHelper.DeleteDirectory(Path.Combine(Path.GetTempPath(), "Dolby-AC-3-FoD")), null)
 		];
 	}
 }

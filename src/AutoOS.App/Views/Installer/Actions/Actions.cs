@@ -223,32 +223,4 @@ public static class ProcessActions
 			catch { }
 		}
 	}
-
-	public static void CleanDirectory(string path)
-	{
-		try
-		{
-			if (Directory.Exists(path))
-			{
-				foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-				{
-					try
-					{
-						File.Delete(file);
-					}
-					catch { }
-				}
-
-				foreach (string dir in Directory.EnumerateDirectories(path, "*", SearchOption.TopDirectoryOnly))
-				{
-					try
-					{
-						Directory.Delete(dir, true);
-					}
-					catch { }
-				}
-			}
-		}
-		catch { }
-	}
 }

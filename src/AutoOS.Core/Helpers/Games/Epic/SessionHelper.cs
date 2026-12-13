@@ -58,8 +58,8 @@ internal static class SessionHelper
 			fileEntries[file.Key] = Convert.ToBase64String(file.Value);
 		}
 
-		byte[]? plain = JsonSerializer.SerializeToUtf8Bytes(snapshot);
-		byte[]? protectedData = plain == null ? null : DpapiHelper.Protect(plain, null, DpapiHelper.Scope.CurrentUser);
+		byte[] plain = Encoding.UTF8.GetBytes(snapshot.ToJsonString());
+		byte[]? protectedData = DpapiHelper.Protect(plain, null, DpapiHelper.Scope.CurrentUser);
 
 		if (protectedData == null)
 		{
@@ -220,14 +220,21 @@ internal static class SessionHelper
 		}
 	}
 
-	internal static async Task<bool> TryRefreshAccessTokenAsync(string dataDirectory)
+	internal static async Task<(bool Success, string? Error)> TryRefreshAccessTokenAsync(string dataDirectory)
 	{
 		JsonObject? payload = ReadKeyringPayload();
 		string? refreshToken = payload?["refresh_token"]?.GetValue<string>();
+		string? backupToken = ReadBackupRefreshToken(dataDirectory);
 
 		if (string.IsNullOrEmpty(refreshToken))
 		{
-			return false;
+			if (string.IsNullOrEmpty(backupToken))
+			{
+				return (false, "no refresh token found in the stored credential");
+			}
+
+			refreshToken = backupToken;
+			payload = null;
 		}
 
 		bool viaBrowser = ReadViaSystemBrowser(dataDirectory);
@@ -235,49 +242,23 @@ internal static class SessionHelper
 			? $"{Constants.Epic.DesktopClientId}:{Constants.Epic.DesktopClientSecret}"
 			: $"{Constants.Epic.LauncherClientId}:{Constants.Epic.LauncherClientSecret}"));
 
-		string? boundThumbprint = DpopHelper.GetBoundThumbprint(refreshToken);
-		var dpopKeys = DpopHelper.GetKeys()
-			.OrderBy(key => string.Equals(key.Thumbprint, boundThumbprint, StringComparison.Ordinal) ? 0 : 1)
-			.ToList();
+		IReadOnlyList<DpopHelper.DpopKey> dpopKeys = DpopHelper.GetKeys();
+
+		var candidates = backupToken != null && !string.Equals(backupToken, refreshToken, StringComparison.Ordinal)
+			? new[] { refreshToken, backupToken }
+			: new[] { refreshToken };
 
 		JsonObject? token = null;
+		string? lastError = null;
 
-		foreach (string url in TokenUrls)
+		foreach (string candidate in candidates)
 		{
+			(token, lastError) = await RequestTokenAsync(candidate, credentials, dpopKeys);
+
 			if (token != null)
 			{
+				refreshToken = candidate;
 				break;
-			}
-
-			var signers = dpopKeys.Count > 0 ? dpopKeys.Cast<DpopHelper.DpopKey?>().ToList() : [null];
-
-			foreach (DpopHelper.DpopKey? signer in signers)
-			{
-				string? nonce = null;
-
-				for (int attempt = 0; attempt < 2 && token == null; attempt++)
-				{
-					(string? nonceChallenge, string? error, JsonObject? result) = await PostTokenRequestAsync(url, refreshToken, credentials, signer, nonce);
-
-					if (nonceChallenge != null && attempt == 0)
-					{
-						nonce = nonceChallenge;
-						continue;
-					}
-
-					if (error != null)
-					{
-						LogHelper.LogError(new HttpRequestException("Epic Games token refresh was rejected"), $"{url}: {error}");
-					}
-
-					token = result;
-					break;
-				}
-
-				if (token != null)
-				{
-					break;
-				}
 			}
 		}
 
@@ -289,18 +270,22 @@ internal static class SessionHelper
 
 		if (string.IsNullOrEmpty(accessToken) || string.IsNullOrEmpty(newRefreshToken) || string.IsNullOrEmpty(accountId) || expiresIn <= 0L)
 		{
-			return false;
+			return (false, lastError ?? "token response was missing required fields");
 		}
 
 		long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-		payload!["refresh_token"] = newRefreshToken;
-		payload.Remove("access_token");
-		payload["written_at_ms"] = nowMs;
-		payload["issued_at_ms"] = nowMs;
 
-		if (!WriteKeyringPayload(payload))
+		if (payload != null)
 		{
-			return false;
+			payload["refresh_token"] = newRefreshToken;
+			payload.Remove("access_token");
+			payload["written_at_ms"] = nowMs;
+			payload["issued_at_ms"] = nowMs;
+
+			if (!WriteKeyringPayload(payload))
+			{
+				LogHelper.LogError(new InvalidOperationException("The refreshed Epic Games refresh token could not be written to the credential store"), "The session keeps working through the access token backup, but the next refresh may fail");
+			}
 		}
 
 		var cached = new JsonObject
@@ -309,15 +294,16 @@ internal static class SessionHelper
 			["account_id"] = accountId,
 			["expires_at_ms"] = nowMs + expiresIn * 1000L,
 			["refresh_expires_at_ms"] = nowMs + refreshExpires * 1000L,
-			["expires_in"] = expiresIn
+			["expires_in"] = expiresIn,
+			["refresh_token"] = newRefreshToken
 		};
 
-		byte[]? plain = JsonSerializer.SerializeToUtf8Bytes(cached);
-		byte[]? protectedData = plain == null ? null : DpapiHelper.Protect(plain, null, DpapiHelper.Scope.CurrentUser);
+		byte[] plain = Encoding.UTF8.GetBytes(cached.ToJsonString());
+		byte[]? protectedData = DpapiHelper.Protect(plain, null, DpapiHelper.Scope.CurrentUser);
 
 		if (protectedData == null)
 		{
-			return false;
+			return (false, "failed to protect the refreshed access token");
 		}
 
 		try
@@ -328,10 +314,82 @@ internal static class SessionHelper
 		{
 			LogHelper.LogError(ex, "Failed to write the refreshed Epic Games access token");
 
-			return false;
+			return (false, "failed to write the refreshed access token file");
 		}
 
-		return true;
+		return (true, null);
+	}
+
+	private static async Task<(JsonObject? Token, string? Error)> RequestTokenAsync(string refreshToken, string credentials, IReadOnlyList<DpopHelper.DpopKey> dpopKeys)
+	{
+		string? boundThumbprint = DpopHelper.GetBoundThumbprint(refreshToken);
+		var signers = dpopKeys
+			.OrderBy(key => string.Equals(key.Thumbprint, boundThumbprint, StringComparison.Ordinal) ? 0 : 1)
+			.Cast<DpopHelper.DpopKey?>()
+			.Append(null)
+			.ToList();
+
+		string? lastError = null;
+
+		foreach (string url in TokenUrls)
+		{
+			foreach (DpopHelper.DpopKey? signer in signers)
+			{
+				string? nonce = null;
+
+				for (int attempt = 0; attempt < 2; attempt++)
+				{
+					(string? nonceChallenge, string? error, JsonObject? result) = await PostTokenRequestAsync(url, refreshToken, credentials, signer, nonce);
+
+					if (nonceChallenge != null && attempt == 0)
+					{
+						nonce = nonceChallenge;
+						continue;
+					}
+
+					if (error != null)
+					{
+						lastError = $"{url}: {error}";
+						LogHelper.LogError(new HttpRequestException("Epic Games token refresh was rejected"), lastError);
+					}
+
+					if (result != null)
+					{
+						return (result, null);
+					}
+
+					break;
+				}
+			}
+		}
+
+		return (null, lastError);
+	}
+
+	private static string? ReadBackupRefreshToken(string dataDirectory)
+	{
+		string path = Path.Combine(dataDirectory, "auth", Constants.Epic.AccessTokenFileName);
+
+		try
+		{
+			if (!File.Exists(path))
+			{
+				return null;
+			}
+
+			byte[]? plain = DpapiHelper.Unprotect(File.ReadAllBytes(path), null, DpapiHelper.Scope.CurrentUser);
+
+			if (plain == null)
+			{
+				return null;
+			}
+
+			return JsonNode.Parse(Encoding.UTF8.GetString(plain))?["refresh_token"]?.GetValue<string>();
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+		{
+			return null;
+		}
 	}
 
 	private static async Task<(string? NonceChallenge, string? Error, JsonObject? Token)> PostTokenRequestAsync(string url, string refreshToken, string credentials, DpopHelper.DpopKey? signer, string? nonce)

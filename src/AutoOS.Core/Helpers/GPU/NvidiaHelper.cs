@@ -189,7 +189,7 @@ public static partial class NvidiaHelper
 			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Process.Start(new ProcessStartInfo { FileName = Path.Combine(Path.GetTempPath(), "NVIDIA", "driver", "setup.exe"), Arguments = $"/s{(device.HasDriver ? " /clean" : "")}", CreateNoWindow = true })!.WaitForExitAsync(), null),
 			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
 			(device.HasDriver ? $"Updating to NVIDIA driver {newestVersion}" : $"Installing NVIDIA driver {newestVersion}", async () => await Task.Delay(3000), null),
-			("Cleaning up NVIDIA files", async () => { string path = Path.Combine(Path.GetTempPath(), "NVIDIA"); foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); }, null)
+			("Cleaning up NVIDIA files", () => FileSystemHelper.DeleteDirectory(Path.Combine(Path.GetTempPath(), "NVIDIA")), null)
 		};
 
 		return actions;

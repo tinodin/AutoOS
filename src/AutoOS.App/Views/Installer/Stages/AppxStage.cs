@@ -1,4 +1,5 @@
 using AutoOS.App.Common;
+using AutoOS.Core.Helpers;
 using AutoOS.Core.Helpers.Processes;
 using AutoOS.Core.Helpers.Registry;
 using AutoOS.Core.Helpers.Store;
@@ -16,8 +17,8 @@ public static class AppxStage
 			("Uninstalling OneDrive", async () => { foreach (Process process in new[] { "OneDrive", "OneDrive.Sync.Service", "UserOOBEBroker", "FileCoAuth", "OneDrivePatcher" }.SelectMany(Process.GetProcessesByName)) { process.Kill(); process.WaitForExit(); }}, null),
 			("Uninstalling OneDrive", async () => { string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OneDriveSetup.exe"); if (File.Exists(file)) await Process.Start(new ProcessStartInfo(file, "/uninstall") { CreateNoWindow = true })!.WaitForExitAsync(); }, null),
 			("Uninstalling OneDrive", async () => await Task.Delay(2000), null),
-			("Uninstalling OneDrive", async () => { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft OneDrive"); if (Directory.Exists(path)) { foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); } }, null),
-			("Uninstalling OneDrive", async () => { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "OneDrive"); if (Directory.Exists(path)) { foreach (Process process in ProcessesHelper.GetLockingProcesses(path)) { process.Kill(); process.WaitForExit(); } RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => Directory.Delete(path, true)); } }, null),
+			("Uninstalling OneDrive", async () => { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft OneDrive"); if (Directory.Exists(path)) { await FileSystemHelper.DeleteDirectory(path); } }, null),
+			("Uninstalling OneDrive", async () => { string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "OneDrive"); if (Directory.Exists(path)) { await FileSystemHelper.DeleteDirectory(path); } }, null),
 			("Uninstalling OneDrive", async () => RegistryHelper.RunAs(RegistryHelper.Identity.TrustedInstaller, () => { string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OneDriveSetup.exe"); if (File.Exists(file)) File.Move(file, file + "e"); }), null),
 			("Uninstalling OneDrive", async () => TaskSchedulerHelper.Unregister("OneDrive Startup Task"), null),
 

@@ -718,44 +718,94 @@ public partial class HeaderCarousel : ItemsControl
 	{
 		foreach (GameModel game in games)
 		{
-			Items.Add(new HeaderCarouselItem
+			Items.Add(CreateTile(game));
+		}
+	}
+
+	private static HeaderCarouselItem CreateTile(GameModel game)
+	{
+		var tile = new HeaderCarouselItem
+		{
+			Width = 240,
+			Height = 320
+		};
+
+		ApplyGameToTile(tile, game);
+
+		return tile;
+	}
+
+	private static void ApplyGameToTile(HeaderCarouselItem tile, GameModel game)
+	{
+		tile.Launcher = game.Launcher ?? "";
+		tile.LauncherLocation = game.LauncherLocation ?? "";
+		tile.DataLocation = game.DataLocation ?? "";
+		tile.CatalogNamespace = game.CatalogNamespace ?? "";
+		tile.CatalogItemId = game.CatalogItemId ?? "";
+		tile.AppName = game.AppName ?? "";
+		tile.InstallLocation = game.InstallLocation ?? "";
+		tile.LaunchCommand = game.LaunchCommand ?? "";
+		tile.LaunchExecutable = game.LaunchExecutable ?? "";
+		tile.GameLocation = game.GameLocation ?? "";
+		tile.GameID = game.GameID ?? "";
+		tile.ProcessNames = game.ProcessNames;
+		tile.ArtifactId = game.ArtifactId ?? "";
+		tile.UpdateIsAvailable = game.UpdateIsAvailable
+			|| (game.Launcher == "Epic Games" && EpicGamesHelper.HasPendingDownload(game.InstallLocation));
+		tile.IsComplete = game.IsComplete;
+		tile.ImageUrl = game.ImageUrl ?? "";
+		tile.BackgroundImageUrl = game.BackgroundImageUrl ?? "";
+		tile.Title = game.Title ?? "";
+		tile.Developers = game.Developers ?? "";
+		tile.Genres = game.Genres ?? [];
+		tile.Features = game.Features ?? [];
+		tile.Rating = game.Rating;
+		tile.PlayTime = game.PlayTime ?? "";
+		tile.AgeRatingUrl = game.AgeRatingUrl ?? "";
+		tile.AgeRatingTitle = game.AgeRatingTitle ?? "";
+		tile.AgeRatingDescription = game.AgeRatingDescription ?? "";
+		tile.Elements = game.Elements ?? "";
+		tile.Description = game.Description ?? "";
+		tile.MediaItems = game.Media;
+		tile.ReleaseDate = game.ReleaseDate ?? "";
+		tile.Size = game.Size ?? "";
+		tile.Version = game.Version ?? "";
+	}
+
+	private static string GameKey(string artifactId, string catalogNamespace, string catalogItemId, string installLocation)
+	{
+		return !string.IsNullOrEmpty(artifactId)
+			? artifactId
+			: $"{catalogNamespace}|{catalogItemId}|{installLocation}";
+	}
+
+	private void SyncGames(string launcher, List<GameModel> games)
+	{
+		var gamesByKey = new Dictionary<string, GameModel>(StringComparer.OrdinalIgnoreCase);
+
+		foreach (GameModel game in games)
+		{
+			gamesByKey[GameKey(game.ArtifactId ?? string.Empty, game.CatalogNamespace ?? string.Empty, game.CatalogItemId ?? string.Empty, game.InstallLocation ?? string.Empty)] = game;
+		}
+
+		foreach (HeaderCarouselItem tile in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == launcher).ToList())
+		{
+			string key = GameKey(tile.ArtifactId, tile.CatalogNamespace, tile.CatalogItemId, tile.InstallLocation);
+
+			if (gamesByKey.TryGetValue(key, out GameModel? game))
 			{
-				Launcher = game.Launcher ?? "",
-				LauncherLocation = game.LauncherLocation ?? "",
-				DataLocation = game.DataLocation ?? "",
-				CatalogNamespace = game.CatalogNamespace ?? "",
-				CatalogItemId = game.CatalogItemId ?? "",
-				AppName = game.AppName ?? "",
-				InstallLocation = game.InstallLocation ?? "",
-				LaunchCommand = game.LaunchCommand ?? "",
-				LaunchExecutable = game.LaunchExecutable ?? "",
-				GameLocation = game.GameLocation ?? "",
-				GameID = game.GameID ?? "",
-				ProcessNames = game.ProcessNames,
-				ArtifactId = game.ArtifactId ?? "",
-				UpdateIsAvailable = game.UpdateIsAvailable
-					|| (game.Launcher == "Epic Games" && EpicGamesHelper.HasPendingDownload(game.InstallLocation)),
-				IsComplete = game.IsComplete,
-				ImageUrl = game.ImageUrl ?? "",
-				BackgroundImageUrl = game.BackgroundImageUrl ?? "",
-				Title = game.Title ?? "",
-				Developers = game.Developers ?? "",
-				Genres = game.Genres ?? [],
-				Features = game.Features ?? [],
-				Rating = game.Rating,
-				PlayTime = game.PlayTime ?? "",
-				AgeRatingUrl = game.AgeRatingUrl ?? "",
-				AgeRatingTitle = game.AgeRatingTitle ?? "",
-				AgeRatingDescription = game.AgeRatingDescription ?? "",
-				Elements = game.Elements ?? "",
-				Description = game.Description ?? "",
-				MediaItems = game.Media,
-				ReleaseDate = game.ReleaseDate ?? "",
-				Size = game.Size ?? "",
-				Version = game.Version ?? "",
-				Width = 240,
-				Height = 320
-			});
+				gamesByKey.Remove(key);
+				ApplyGameToTile(tile, game);
+			}
+			else
+			{
+				Items.Remove(tile);
+			}
+		}
+
+		foreach (GameModel game in gamesByKey.Values)
+		{
+			Items.Add(CreateTile(game));
 		}
 	}
 
@@ -1518,12 +1568,10 @@ public partial class HeaderCarousel : ItemsControl
 
 	private async Task RefreshEpicGamesLibraryAsync()
 	{
+		List<GameModel> games = await EpicGamesHelper.GetGames();
+
 		LoadEpicGamesAccounts();
-
-		foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher is "Epic Games" or "Ubisoft Connect" or "The EA App" or "Origin").ToList())
-			Items.Remove(item);
-
-		AddGames(await EpicGamesHelper.GetGames());
+		SyncGames("Epic Games", games);
 
 		LoadSortSettings();
 		NoGames_StackPanel.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1610,8 +1658,7 @@ public partial class HeaderCarousel : ItemsControl
 
 		if (wasActive)
 		{
-			foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == "Epic Games").ToList())
-				Items.Remove(item);
+			await RefreshEpicGamesLibraryAsync();
 		}
 	}
 
@@ -1720,10 +1767,7 @@ public partial class HeaderCarousel : ItemsControl
 		LoadSteamAccounts();
 
 		// refresh library
-		foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == "Steam").ToList())
-			Items.Remove(item);
-
-		AddGames(await SteamHelper.GetGames());
+		SyncGames("Steam", await SteamHelper.GetGames());
 
 		LoadSortSettings();
 		NoGames_StackPanel.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1835,10 +1879,7 @@ public partial class HeaderCarousel : ItemsControl
 			LoadSteamAccounts();
 
 			// refresh library
-			foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == "Steam").ToList())
-				Items.Remove(item);
-
-			AddGames(await SteamHelper.GetGames());
+			SyncGames("Steam", await SteamHelper.GetGames());
 
 			LoadSortSettings();
 			NoGames_StackPanel.Visibility = Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1912,9 +1953,8 @@ public partial class HeaderCarousel : ItemsControl
 			isInitializingSteamAccounts = true;
 			LoadSteamAccounts();
 
-			// remove all steam titles
-			foreach (HeaderCarouselItem? item in Items.OfType<HeaderCarouselItem>().Where(item => item.Launcher == "Steam").ToList())
-				Items.Remove(item);
+			// refresh library
+			SyncGames("Steam", await SteamHelper.GetGames());
 		}
 	}
 
