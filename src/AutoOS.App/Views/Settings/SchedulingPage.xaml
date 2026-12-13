@@ -516,8 +516,7 @@
 											VerticalAlignment="Center"
 											Text="{x:Bind DisplayInterruptRequests, Mode=OneWay, FallbackValue=''}"
 											TextTrimming="CharacterEllipsis"
-											TextWrapping="NoWrap"
-											ToolTipService.ToolTip="{x:Bind DisplayInterruptRequests, Mode=OneWay, FallbackValue=''}" />
+											TextWrapping="NoWrap" />
 									</DataTemplate>
 								</sfgrid:TreeGridTemplateColumn.CellTemplate>
 							</sfgrid:TreeGridTemplateColumn>

@@ -76,6 +76,7 @@ public sealed partial class SchedulingPage : Page
 				nameof(Node.DisplayMsiLimit) => node.DisplayMsiLimit,
 				nameof(Node.DisplayInterruptPriority) => node.DisplayInterruptPriority,
 				nameof(Node.DisplayInterruptPolicy) => node.DisplayInterruptPolicy,
+				nameof(Node.DisplayInterruptRequests) => node.DisplayInterruptRequests,
 				_ => null
 			},
 			_ => null
