@@ -33,7 +33,6 @@ public static class Recommendations
 		new Recommendation { Name = "ACPI Notify on TBT Hot-plug", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "ACPI Suspend Mode", Type = RecommendationType.Option, Recommended = "Suspend Disabled" },
 		new Recommendation { Name = "ACPI T-States", Type = RecommendationType.Value, Recommended = "0" }, // already disabled by default
-		new Recommendation { Name = "ACS", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "ACX/SDCA", Type = RecommendationType.Value, Recommended = "0" }, // already disabled by default
 		new Recommendation { Name = "ADR enable", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "ALS Support", Type = RecommendationType.Option, Recommended = "Disabled" },
@@ -611,7 +610,6 @@ public static class Recommendations
 		new Recommendation { Name = "ACPI D3 Support", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "ACPI SRAT L3 Cache As NUMA Domain", Type = RecommendationType.Option, Recommended = "Auto" },
 		new Recommendation { Name = "ACPI _CST C1 Declaration", Type = RecommendationType.Option, Recommended = "Disabled" },
-		new Recommendation { Name = "ACS Enable", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "AI Cache Boost", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "AMD Cool&Quiet function", Type = RecommendationType.Option, Recommended = "Disabled" },
 		new Recommendation { Name = "AMD Cool'n'Quiet", Type = RecommendationType.Option, Recommended = "Disabled" },
