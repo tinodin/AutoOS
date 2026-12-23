@@ -26,7 +26,7 @@
     <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageVersion Include="Microsoft.WindowsAppSDK.AI" Version="2.7.2" />
     <PackageVersion Include="Microsoft.WindowsAppSDK.ML" Version="2.7.2" />
-    <PackageVersion Include="Microsoft.Xaml.Behaviors.WinUI.Managed" Version="3.1.0-preview1" />
+    <PackageVersion Include="Microsoft.Xaml.Behaviors.WinUI.Managed" Version="3.1.0-preview2" />
     <PackageVersion Include="Newtonsoft.Json" Version="14.0.1-beta2" />
     <PackageVersion Include="nucs.JsonSettings" Version="2.3.2" />
     <PackageVersion Include="nucs.JsonSettings.AutoSave" Version="2.3.2" />
